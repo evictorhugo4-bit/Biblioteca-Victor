@@ -16,7 +16,10 @@ import java.text.Normalizer
  */
 object SearchIndex {
 
-    class Entry(val id: String, var title: String, val length: Int, val folded: String)
+    class Entry(
+        val id: String, var title: String, val length: Int, val folded: String,
+        var author: String = "", var topics: List<String> = emptyList()
+    )
 
     class Hit(val pos: Int, val percent: Int, val snippet: CharSequence)
 
@@ -37,9 +40,11 @@ object SearchIndex {
             val cached = cache[d.id]
             if (cached != null && cached.length == d.length) {
                 cached.title = d.title
+                cached.author = d.author
+                cached.topics = d.topicList()
                 cached
             } else {
-                val e = Entry(d.id, d.title, d.length, fold(Storage.text(ctx, d.id)))
+                val e = Entry(d.id, d.title, d.length, fold(Storage.text(ctx, d.id)), d.author, d.topicList())
                 cache[d.id] = e
                 e
             }

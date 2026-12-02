@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
     style="?attr/materialCardViewFilledStyle"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    app:cardCornerRadius="6dp"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:layout_marginHorizontal="12dp"
@@ -19,13 +21,16 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:lineSpacingMultiplier="1.25"
-            android:textAppearance="?attr/textAppearanceBodyLarge" />
+            android:fontFamily="@font/libro"
+            android:textSize="15sp" />
 
         <TextView
             android:id="@+id/where"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:textAppearance="?attr/textAppearanceLabelMedium" />
+            android:fontFamily="@font/libro"
+            android:textSize="12sp"
+            android:textStyle="italic" />
     </LinearLayout>
 </com.google.android.material.card.MaterialCardView>

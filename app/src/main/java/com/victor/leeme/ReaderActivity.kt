@@ -10,7 +10,20 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.speech.tts.Voice
+import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.text.Layout
 import android.text.Spannable
+import android.text.style.LeadingMarginSpan
+import android.view.Gravity
+import android.util.TypedValue
+import android.widget.LinearLayout
+import androidx.viewpager2.widget.ViewPager2
+import android.view.View
+import androidx.appcompat.widget.PopupMenu
+import androidx.core.view.WindowInsetsControllerCompat
+import com.google.android.material.card.MaterialCardView
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.view.LayoutInflater
@@ -55,6 +68,8 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
     private var lastUserScroll = 0L
     private var seeking = false
     private var bound = false
+    private var bookmark = -1
+    private var openedFresh = false
 
     private lateinit var recycler: RecyclerView
     private lateinit var lm: LinearLayoutManager
@@ -64,9 +79,27 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
     private lateinit var progressText: TextView
     private val adapter = ParaAdapter()
 
-    private var colorSentence = 0
-    private var colorWordBg = 0
-    private var colorWordFg = 0
+    // Modo páginas (como un libro): se pasan de costado
+    private var pageMode = true
+    private lateinit var pager: ViewPager2
+    private var pages: List<Page> = emptyList()
+    private val pageAdapter = PageAdapter()
+    private var paginateGen = 0
+    private var pagerW = 0
+    private var pagerH = 0
+
+
+    private var look = Looks.ALL[0]
+    private lateinit var root: View
+    private lateinit var topBar: View
+    private lateinit var controls: View
+    private lateinit var pageCard: MaterialCardView
+    private lateinit var bookTitle: TextView
+    private lateinit var bookmarkBtn: ImageButton
+    private lateinit var backBtn: ImageButton
+    private lateinit var moreBtn: ImageButton
+    private lateinit var prevBtn: ImageButton
+    private lateinit var nextBtn: ImageButton
 
     private val askNotifications =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -94,13 +127,27 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
         }
         docId = id
         title = doc.title
-        supportActionBar?.setDisplayHomeAsUpEnabled(true)
+        supportActionBar?.hide()
+        Paginator.init(this)
 
         prefs = getSharedPreferences("settings", MODE_PRIVATE)
         fontSize = prefs.getFloat("font", 20f)
-        colorSentence = ContextCompat.getColor(this, R.color.hl_sentence)
-        colorWordBg = ContextCompat.getColor(this, R.color.hl_word_bg)
-        colorWordFg = ContextCompat.getColor(this, R.color.hl_word_fg)
+        bookmark = doc.bookmark
+        openedFresh = savedInstanceState == null
+        look = Looks.ALL[prefs.getInt("look", 0).coerceIn(0, Looks.ALL.size - 1)]
+
+        root = findViewById(R.id.root)
+        topBar = findViewById(R.id.topBar)
+        controls = findViewById(R.id.controls)
+        pageCard = findViewById(R.id.page)
+        bookTitle = findViewById(R.id.bookTitle)
+        bookTitle.text = doc.title
+        backBtn = findViewById(R.id.back)
+        backBtn.setOnClickListener { finish() }
+        bookmarkBtn = findViewById(R.id.btnBookmark)
+        bookmarkBtn.setOnClickListener { onBookmarkButton() }
+        moreBtn = findViewById(R.id.btnMore)
+        moreBtn.setOnClickListener { showMenu(it) }
 
         recycler = findViewById(R.id.recycler)
         lm = LinearLayoutManager(this)
@@ -113,13 +160,37 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
             }
         })
 
+        pageMode = prefs.getBoolean("pageMode", true)
+        pager = findViewById(R.id.pager)
+        pager.adapter = pageAdapter
+        pager.offscreenPageLimit = 1
+        pager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
+            override fun onPageScrollStateChanged(state: Int) {
+                if (state == ViewPager2.SCROLL_STATE_DRAGGING) lastUserScroll = System.currentTimeMillis()
+            }
+
+            override fun onPageSelected(position: Int) {
+                updateUi()
+            }
+        })
+        pager.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (pager.width != pagerW || pager.height != pagerH) {
+                pagerW = pager.width
+                pagerH = pager.height
+                if (pageMode) repaginate()
+            }
+        }
+        showMode()
+
         playBtn = findViewById(R.id.play)
         playBtn.isEnabled = false
-        playBtn.setOnClickListener { service?.toggle() }
-        findViewById<ImageButton>(R.id.prev).setOnClickListener {
+        playBtn.setOnClickListener { onPlayPressed() }
+        prevBtn = findViewById(R.id.prev)
+        nextBtn = findViewById(R.id.next)
+        prevBtn.setOnClickListener {
             service?.jumpSentence(-1); scrollToCurrent()
         }
-        findViewById<ImageButton>(R.id.next).setOnClickListener {
+        nextBtn.setOnClickListener {
             service?.jumpSentence(1); scrollToCurrent()
         }
 
@@ -131,7 +202,7 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) {
                 val t = st ?: return
-                if (fromUser && p in t.sentences.indices) progressText.text = "${pctOf(t.sentences[p][0])}%"
+                if (fromUser && p in t.sentences.indices) progressText.text = pageLabel(t.sentences[p][0])
             }
 
             override fun onStartTrackingTouch(sb: SeekBar) { seeking = true }
@@ -146,6 +217,7 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
             }
         })
 
+        applyLook()
         askNotificationPermissionOnce()
         bound = bindService(Intent(this, ReaderService::class.java), connection, BIND_AUTO_CREATE)
     }
@@ -172,7 +244,12 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
         if (jump >= 0) {
             intent.removeExtra("pos")
             s.jumpTo(jump)
+        } else if (openedFresh && bookmark >= 0 && !s.playing) {
+            // Si dejaste un marcador, el libro se abre ahí
+            s.jumpTo(bookmark)
+            Toast.makeText(this, "Abierto en tu marcador 🔖", Toast.LENGTH_SHORT).show()
         }
+        openedFresh = false
         val newStructure = s.structure
         if (newStructure !== st || firstTime) {
             st = newStructure
@@ -187,10 +264,12 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
             if (t != null && s.curSentence in t.sentencePara.indices) {
                 lm.scrollToPositionWithOffset(t.sentencePara[s.curSentence], 0)
             }
+            pages = emptyList()
+            if (pageMode) repaginate()
         }
         playBtn.isEnabled = true
         onStateChanged()
-        recycler.post { ensureVisible(currentAnchor(), force = true) }
+        root.post { ensureVisible(currentAnchor(), force = true) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -250,19 +329,151 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
     }
 
     private fun scrollToCurrent() {
-        recycler.post { ensureVisible(currentAnchor(), force = true) }
+        root.post { ensureVisible(currentAnchor(), force = true) }
     }
 
     // ---------- Controles ----------
 
-    private fun onTapped(paraIdx: Int, offset: Int) {
-        val s = service ?: return
-        val t = st ?: return
+    /** Posición absoluta del comienzo de la palabra tocada. */
+    private fun wordStartAt(paraIdx: Int, offset: Int): Int {
+        val t = st ?: return 0
         val p = t.paragraphs[paraIdx]
         var abs = p[0] + offset.coerceIn(0, max(0, p[1] - p[0] - 1))
         while (abs > p[0] && !t.text[abs - 1].isWhitespace()) abs--
-        s.jumpTo(abs)
+        return abs
+    }
+
+    private fun onTapped(paraIdx: Int, offset: Int) {
+        val s = service ?: return
+        s.jumpTo(wordStartAt(paraIdx, offset))
         if (!s.playing) s.play()
+    }
+
+    private fun onLongPressed(paraIdx: Int, offset: Int) {
+        val abs = wordStartAt(paraIdx, offset)
+        MaterialAlertDialogBuilder(this)
+            .setItems(arrayOf("🔖 Poner el marcador en esta palabra", "▶ Leer desde acá")) { _, which ->
+                when (which) {
+                    0 -> setBookmarkAt(abs)
+                    1 -> {
+                        service?.jumpTo(abs)
+                        if (service?.playing == false) service?.play()
+                    }
+                }
+            }
+            .show()
+    }
+
+    /**
+     * Leer: si lo que se venía leyendo está en pantalla, sigue desde ahí.
+     * Si te moviste a otra parte del libro, empieza desde lo que estás viendo.
+     */
+    private fun onPlayPressed() {
+        val s = service ?: return
+        if (s.playing) {
+            s.pause(); return
+        }
+        if (!isOnScreen(currentAnchor())) {
+            val visible = firstVisiblePosition()
+            if (visible >= 0) s.jumpTo(visible)
+        }
+        s.play()
+    }
+
+    private fun isOnScreen(abs: Int): Boolean {
+        if (pageMode) {
+            if (pages.isEmpty()) return true
+            val pg = pages[pager.currentItem.coerceIn(0, pages.size - 1)]
+            return abs >= pg.start && abs <= pg.end
+        }
+        val t = st ?: return false
+        if (t.paragraphs.isEmpty()) return false
+        val pIdx = t.paraAt(abs)
+        val h = recycler.findViewHolderForAdapterPosition(pIdx) as? ParaHolder ?: return false
+        val layout = h.tv.layout ?: return false
+        val off = (abs - t.paragraphs[pIdx][0]).coerceIn(0, h.tv.text.length)
+        val line = layout.getLineForOffset(off)
+        val top = h.itemView.top + h.tv.paddingTop + layout.getLineTop(line)
+        val bottom = h.itemView.top + h.tv.paddingTop + layout.getLineBottom(line)
+        return bottom > 0 && top < recycler.height
+    }
+
+    /** Comienzo del primer renglón que se ve entero arriba de la pantalla. */
+    private fun firstVisiblePosition(): Int {
+        if (pageMode) {
+            if (pages.isEmpty()) return -1
+            return pages[pager.currentItem.coerceIn(0, pages.size - 1)].start
+        }
+        val t = st ?: return -1
+        val first = lm.findFirstVisibleItemPosition()
+        if (first == RecyclerView.NO_POSITION) return -1
+        for (idx in first until min(first + 4, t.paragraphs.size)) {
+            val h = recycler.findViewHolderForAdapterPosition(idx) as? ParaHolder ?: continue
+            val layout = h.tv.layout ?: continue
+            val hidden = -h.itemView.top - h.tv.paddingTop
+            var line = if (hidden <= 0) 0 else layout.getLineForVertical(hidden)
+            if (hidden > 0 && layout.getLineTop(line) < hidden) line++
+            if (line >= layout.lineCount) continue
+            return t.paragraphs[idx][0] + layout.getLineStart(line)
+        }
+        return -1
+    }
+
+    // ---------- Marcador ----------
+
+    /** Dónde poner el marcador desde el botón: lo que se está leyendo, o lo que estás viendo. */
+    private fun placeForBookmark(): Int {
+        val anchor = currentAnchor()
+        if (isOnScreen(anchor)) return anchor
+        val visible = firstVisiblePosition()
+        return if (visible >= 0) visible else anchor
+    }
+
+    private fun onBookmarkButton() {
+        val here = placeForBookmark()
+        if (bookmark < 0) {
+            setBookmarkAt(here); return
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Marcador")
+            .setItems(arrayOf("Mover el marcador acá", "Ir al marcador", "Quitar el marcador")) { _, which ->
+                when (which) {
+                    0 -> setBookmarkAt(here)
+                    1 -> goToBookmark()
+                    2 -> removeBookmark()
+                }
+            }
+            .show()
+    }
+
+    private fun setBookmarkAt(abs: Int) {
+        val t = st ?: return
+        val old = bookmark
+        bookmark = abs
+        Storage.setBookmark(this, docId, abs)
+        if (old >= 0) refreshPara(t.paraAt(old))
+        refreshPara(t.paraAt(abs))
+        updateBookmarkButton()
+        Toast.makeText(this, "Marcador puesto 🔖 La próxima vez el libro se abre acá.", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun goToBookmark() {
+        if (bookmark < 0) {
+            Toast.makeText(this, "Este libro no tiene marcador", Toast.LENGTH_SHORT).show(); return
+        }
+        service?.jumpTo(bookmark)
+        scrollToCurrent()
+    }
+
+    private fun removeBookmark() {
+        val t = st ?: return
+        val old = bookmark
+        if (old < 0) return
+        bookmark = -1
+        Storage.setBookmark(this, docId, -1)
+        refreshPara(t.paraAt(old))
+        updateBookmarkButton()
+        Toast.makeText(this, "Marcador quitado", Toast.LENGTH_SHORT).show()
     }
 
     private fun cycleSpeed() {
@@ -313,14 +524,35 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
     }
 
     private fun refreshPara(idx: Int) {
+        if (pageMode) {
+            refreshVisiblePages(); return
+        }
         val h = recycler.findViewHolderForAdapterPosition(idx) as? ParaHolder ?: return
         applySpans(h)
+    }
+
+    private fun refreshVisiblePages() {
+        val rv = pager.getChildAt(0) as? RecyclerView ?: return
+        val cur = pager.currentItem
+        for (i in cur - 1..cur + 1) {
+            val h = rv.findViewHolderForAdapterPosition(i) as? PageHolder ?: continue
+            for (sv in h.slices) paintHighlights(sv.spannable, sv.slice.start, sv.slice.end, sv.spans)
+        }
     }
 
     private fun ensureVisible(abs: Int, force: Boolean) {
         val t = st ?: return
         if (t.paragraphs.isEmpty()) return
         if (!force && System.currentTimeMillis() - lastUserScroll < 4000) return
+        if (pageMode) {
+            if (pages.isEmpty()) return
+            val target = Paginator.pageAt(pages, abs)
+            if (target != pager.currentItem) {
+                // Una hoja: se pasa con animación. Un salto grande: directo.
+                pager.setCurrentItem(target, kotlin.math.abs(target - pager.currentItem) == 1)
+            }
+            return
+        }
         val pIdx = t.paraAt(abs)
         val h = recycler.findViewHolderForAdapterPosition(pIdx) as? ParaHolder
         val height = recycler.height
@@ -338,27 +570,53 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
         }
     }
 
+    /** Los resaltados de un pedazo de texto (oración, palabra y marcador). */
+    class Spans(
+        val sentence: BackgroundColorSpan,
+        val wordBg: BackgroundColorSpan,
+        val wordFg: ForegroundColorSpan,
+        val mark: BackgroundColorSpan
+    )
+
+    private fun newSpans() = Spans(
+        BackgroundColorSpan(look.sentence), BackgroundColorSpan(look.wordBg),
+        ForegroundColorSpan(look.wordFg), BackgroundColorSpan(look.mark)
+    )
+
     private fun applySpans(h: ParaHolder) {
         val t = st ?: return
         val sp = h.spannable ?: return
         if (h.para !in t.paragraphs.indices) return
         val p = t.paragraphs[h.para]
-        sp.removeSpan(h.sentenceSpan)
-        sp.removeSpan(h.wordBg)
-        sp.removeSpan(h.wordFg)
+        paintHighlights(sp, p[0], p[1], h.spans)
+    }
+
+    /** Pinta los resaltados en un texto que muestra el rango [a0, a1) del libro. */
+    private fun paintHighlights(sp: Spannable?, a0: Int, a1: Int, spans: Spans) {
+        val t = st ?: return
+        if (sp == null) return
+        sp.removeSpan(spans.sentence)
+        sp.removeSpan(spans.wordBg)
+        sp.removeSpan(spans.wordFg)
+        sp.removeSpan(spans.mark)
+        val n = sp.length
+        fun put(span: Any, a: Int, b: Int) {
+            val x = (max(a, a0) - a0).coerceIn(0, n)
+            val y = (min(b, a1) - a0).coerceIn(0, n)
+            if (x < y) sp.setSpan(span, x, y, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        if (bookmark in a0 until a1) {
+            var e = bookmark
+            while (e < t.text.length && !t.text[e].isWhitespace()) e++
+            put(spans.mark, bookmark, e)
+        }
         if (hlSentence in t.sentences.indices) {
             val s = t.sentences[hlSentence]
-            val a = max(s[0], p[0])
-            val b = min(s[1], p[1])
-            if (a < b) sp.setSpan(h.sentenceSpan, a - p[0], b - p[0], Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            put(spans.sentence, s[0], s[1])
         }
         if (wordStart >= 0) {
-            val a = max(wordStart, p[0])
-            val b = min(wordEnd, p[1])
-            if (a < b) {
-                sp.setSpan(h.wordBg, a - p[0], b - p[0], Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-                sp.setSpan(h.wordFg, a - p[0], b - p[0], Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
+            put(spans.wordBg, wordStart, wordEnd)
+            put(spans.wordFg, wordStart, wordEnd)
         }
     }
 
@@ -377,17 +635,141 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
         if (!seeking) seek.progress = s.curSentence
         val left = (t.text.length - s.position).coerceAtLeast(0)
         val mins = (left / (MainActivity.CHARS_PER_MIN * s.rate)).toInt().coerceAtLeast(1)
-        progressText.text = "${pctOf(s.position)}% · ~$mins min"
+        progressText.text = "${pageLabel(s.position)} · ~$mins min"
+    }
+
+    /** "Pág. 12 de 340", como en un libro (≈ 1500 letras por página). */
+    private fun pageLabel(pos: Int): String {
+        if (pageMode && pages.isNotEmpty()) {
+            return "Pág. ${Paginator.pageAt(pages, pos) + 1} de ${pages.size}"
+        }
+        val len = st?.text?.length ?: 0
+        val total = max(1, (len + CHARS_PER_PAGE - 1) / CHARS_PER_PAGE)
+        val page = (pos / CHARS_PER_PAGE + 1).coerceIn(1, total)
+        return "Pág. $page de $total"
+    }
+
+    // ---------- Apariencia (papel / blanco / noche) ----------
+
+    private fun applyLook() {
+        root.setBackgroundColor(look.bg)
+        topBar.setBackgroundColor(look.bg)
+        controls.setBackgroundColor(look.bar)
+        pageCard.setCardBackgroundColor(look.page)
+        bookTitle.setTextColor(look.muted)
+        val muted = ColorStateList.valueOf(look.muted)
+        backBtn.imageTintList = muted
+        moreBtn.imageTintList = muted
+        prevBtn.imageTintList = ColorStateList.valueOf(look.text)
+        nextBtn.imageTintList = ColorStateList.valueOf(look.text)
+        updateBookmarkButton()
+        progressText.setTextColor(look.muted)
+        speedBtn.setTextColor(look.accent)
+        seek.progressTintList = ColorStateList.valueOf(look.accent)
+        seek.thumbTintList = ColorStateList.valueOf(look.accent)
+        seek.progressBackgroundTintList = ColorStateList.valueOf(look.muted)
+        playBtn.backgroundTintList = ColorStateList.valueOf(look.accent)
+        playBtn.imageTintList = ColorStateList.valueOf(look.onAccent)
+        window.statusBarColor = look.bg
+        window.navigationBarColor = look.bar
+        WindowInsetsControllerCompat(window, root).apply {
+            isAppearanceLightStatusBars = !look.dark
+            isAppearanceLightNavigationBars = !look.dark
+        }
+        @Suppress("NotifyDataSetChanged")
+        adapter.notifyDataSetChanged()
+        @Suppress("NotifyDataSetChanged")
+        pageAdapter.notifyDataSetChanged()
+    }
+
+    private fun updateBookmarkButton() {
+        bookmarkBtn.imageTintList = ColorStateList.valueOf(if (bookmark >= 0) look.ribbon else look.muted)
+    }
+
+    private fun chooseLook() {
+        val names = arrayOf("📜 Papel (como un libro)", "📄 Blanco", "🌙 Noche")
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Apariencia de la página")
+            .setSingleChoiceItems(names, Looks.ALL.indexOf(look)) { d, which ->
+                look = Looks.ALL[which]
+                prefs.edit().putInt("look", which).apply()
+                applyLook()
+                d.dismiss()
+            }
+            .show()
+    }
+
+    private fun showMenu(anchor: View) {
+        val popup = PopupMenu(this, anchor)
+        popup.menuInflater.inflate(R.menu.reader, popup.menu)
+        popup.setOnMenuItemClickListener { onOptionsItemSelected(it) }
+        popup.show()
+    }
+
+    /** Título o subtítulo: renglón corto sin punto final (ej: "Capítulo 3", "La gracia de Dios"). */
+    private fun isHeading(t: TextStructure, idx: Int): Boolean = Paginator.isHeading(t, idx)
+
+    // ---------- Modo páginas ----------
+
+    private fun showMode() {
+        pager.visibility = if (pageMode) View.VISIBLE else View.GONE
+        recycler.visibility = if (pageMode) View.GONE else View.VISIBLE
+    }
+
+    private fun toggleMode() {
+        val anchor = if (isOnScreen(currentAnchor())) currentAnchor() else firstVisiblePosition()
+        pageMode = !pageMode
+        prefs.edit().putBoolean("pageMode", pageMode).apply()
+        showMode()
+        if (pageMode) {
+            repaginate(anchor)
+        } else {
+            val t = st
+            if (t != null && anchor >= 0) lm.scrollToPositionWithOffset(t.paraAt(anchor), 0)
+            updateUi()
+        }
+        Toast.makeText(
+            this, if (pageMode) "Modo páginas: deslizá de costado para pasar la hoja" else "Modo continuo",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    /** Vuelve a armar las páginas (al abrir, al cambiar la letra o el tamaño de pantalla). */
+    private fun repaginate(keepAt: Int = -1) {
+        val t = st ?: return
+        val w = pager.width
+        val h = pager.height
+        if (w == 0 || h == 0) return
+        val dm = resources.displayMetrics
+        val pad = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 26f, dm).toInt()
+        val topPad = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 24f, dm).toInt()
+        val footer = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 44f, dm).toInt()
+        val width = w - 2 * pad
+        val height = ((h - topPad - footer) * 0.96f).toInt()
+        val fs = fontSize
+        val gen = ++paginateGen
+        val anchor = if (keepAt >= 0) keepAt else currentAnchor()
+        if (pages.isEmpty()) progressText.text = "Armando páginas…"
+        Thread {
+            val result = try {
+                Paginator.paginate(t, width, height, fs, dm) { gen != paginateGen }
+            } catch (e: Throwable) {
+                null
+            }
+            runOnUiThread {
+                if (result == null || gen != paginateGen || isDestroyed || st !== t) return@runOnUiThread
+                pages = result
+                @Suppress("NotifyDataSetChanged")
+                pageAdapter.notifyDataSetChanged()
+                if (pages.isNotEmpty()) pager.setCurrentItem(Paginator.pageAt(pages, anchor), false)
+                updateUi()
+            }
+        }.start()
     }
 
     private fun formatRate(r: Float): String {
         val s = if (r == r.toInt().toFloat()) r.toInt().toString() else r.toString()
         return "${s}x"
-    }
-
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menuInflater.inflate(R.menu.reader, menu)
-        return true
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
@@ -397,6 +779,14 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
             }
             R.id.font_smaller -> setFont(fontSize - 2f)
             R.id.font_bigger -> setFont(fontSize + 2f)
+            R.id.bookmark -> onBookmarkButton()
+            R.id.look -> chooseLook()
+            R.id.info -> BookInfoDialog.show(this, docId) {
+                Storage.get(this, docId)?.let { bookTitle.text = it.title }
+            }
+            R.id.mode -> toggleMode()
+            R.id.go_bookmark -> goToBookmark()
+            R.id.remove_bookmark -> removeBookmark()
             R.id.voice -> chooseVoice()
             R.id.restart -> {
                 service?.jumpTo(0); scrollToCurrent()
@@ -412,7 +802,7 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
         prefs.edit().putFloat("font", fontSize).apply()
         @Suppress("NotifyDataSetChanged")
         adapter.notifyDataSetChanged()
-        scrollToCurrent()
+        if (pageMode) repaginate() else scrollToCurrent()
     }
 
     // ---------- Adapter de párrafos ----------
@@ -420,9 +810,7 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
     inner class ParaHolder(val tv: TextView) : RecyclerView.ViewHolder(tv) {
         var para = -1
         var spannable: Spannable? = null
-        val sentenceSpan = BackgroundColorSpan(colorSentence)
-        val wordBg = BackgroundColorSpan(colorWordBg)
-        val wordFg = ForegroundColorSpan(colorWordFg)
+        var spans = newSpans()
         private var downX = 0f
         private var downY = 0f
 
@@ -437,6 +825,11 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
             tv.setOnClickListener {
                 val off = tv.getOffsetForPosition(downX, downY)
                 if (off >= 0 && para >= 0) onTapped(para, off)
+            }
+            tv.setOnLongClickListener {
+                val off = tv.getOffsetForPosition(downX, downY)
+                if (off >= 0 && para >= 0) onLongPressed(para, off)
+                true
             }
         }
     }
@@ -453,14 +846,133 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
             val t = st ?: return
             val p = t.paragraphs[position]
             h.para = position
-            h.tv.textSize = fontSize
-            h.tv.setText(t.text.substring(p[0], p[1]), TextView.BufferType.SPANNABLE)
-            h.spannable = h.tv.text as? Spannable
+            val tv = h.tv
+            val density = tv.resources.displayMetrics.density
+            val heading = isHeading(t, position)
+            tv.textSize = if (heading) fontSize * 1.15f else fontSize
+            tv.setTextColor(look.text)
+            tv.typeface = Paginator.typeface(heading)
+            tv.gravity = if (heading) Gravity.CENTER_HORIZONTAL else Gravity.START
+            tv.justificationMode = if (heading) Layout.JUSTIFICATION_MODE_NONE else Layout.JUSTIFICATION_MODE_INTER_WORD
+            tv.setPadding(
+                tv.paddingLeft,
+                ((if (heading) 22 else 2) * density).toInt(),
+                tv.paddingRight,
+                ((if (heading) 10 else 2) * density).toInt()
+            )
+            // Colores del resaltado según la apariencia elegida
+            h.spans = newSpans()
+            tv.setText(t.text.substring(p[0], p[1]), TextView.BufferType.SPANNABLE)
+            val sp = tv.text as? Spannable
+            h.spannable = sp
+            // Sangría de primera línea, como en los libros (no después de un título)
+            if (sp != null && !heading && position > 0 && !isHeading(t, position - 1)) {
+                sp.setSpan(
+                    LeadingMarginSpan.Standard((fontSize * 1.6f * density).toInt(), 0),
+                    0, sp.length, Spannable.SPAN_INCLUSIVE_INCLUSIVE
+                )
+            }
             applySpans(h)
+        }
+    }
+
+    // ---------- Adapter de páginas ----------
+
+    class SliceView(val tv: TextView, val slice: Slice, val spannable: Spannable?, val spans: Spans)
+
+    inner class PageHolder(v: View) : RecyclerView.ViewHolder(v) {
+        val container: LinearLayout = v.findViewById(R.id.slices)
+        val number: TextView = v.findViewById(R.id.pageNumber)
+        val slices = ArrayList<SliceView>()
+    }
+
+    inner class PageAdapter : RecyclerView.Adapter<PageHolder>() {
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): PageHolder =
+            PageHolder(LayoutInflater.from(parent.context).inflate(R.layout.item_page, parent, false))
+
+        override fun getItemCount() = pages.size
+
+        override fun onBindViewHolder(h: PageHolder, position: Int) {
+            val t = st ?: return
+            val page = pages.getOrNull(position) ?: return
+            val dm = resources.displayMetrics
+            h.itemView.setBackgroundColor(look.page)
+            h.number.text = "— ${position + 1} —"
+            h.number.setTextColor(look.muted)
+            h.container.removeAllViews()
+            h.slices.clear()
+            for (slice in page.slices) {
+                val p = t.paragraphs[slice.para]
+                val tv = TextView(h.itemView.context)
+                tv.layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                tv.setTextSize(
+                    TypedValue.COMPLEX_UNIT_SP,
+                    if (slice.heading) fontSize * Paginator.HEADING_SCALE else fontSize
+                )
+                tv.typeface = Paginator.typeface(slice.heading)
+                tv.setTextColor(look.text)
+                tv.setLineSpacing(0f, Paginator.LINE_SPACING)
+                tv.breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
+                tv.hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
+                tv.justificationMode =
+                    if (slice.heading) Layout.JUSTIFICATION_MODE_NONE else Layout.JUSTIFICATION_MODE_INTER_WORD
+                tv.gravity = if (slice.heading) Gravity.CENTER_HORIZONTAL else Gravity.START
+                tv.textLocale = Locale("es")
+                tv.setPadding(
+                    0,
+                    if (slice.start == p[0]) Paginator.padTop(slice.heading, dm) else 0,
+                    0,
+                    if (slice.end == p[1]) Paginator.padBottom(slice.heading, dm) else 0
+                )
+                tv.setText(t.text.substring(slice.start, slice.end), TextView.BufferType.SPANNABLE)
+                val sp = tv.text as? Spannable
+                if (sp != null && slice.indent) {
+                    sp.setSpan(
+                        LeadingMarginSpan.Standard(Paginator.indentPx(fontSize, dm), 0),
+                        0, sp.length, Spannable.SPAN_INCLUSIVE_INCLUSIVE
+                    )
+                }
+                val sv = SliceView(tv, slice, sp, newSpans())
+                wireTouches(tv) { off -> slice.start - p[0] + off to slice.para }
+                h.container.addView(tv)
+                h.slices.add(sv)
+                paintHighlights(sp, slice.start, slice.end, sv.spans)
+            }
+        }
+    }
+
+    /** Tocar una palabra = leer desde ahí; mantener apretado = marcador o leer desde acá. */
+    private fun wireTouches(tv: TextView, map: (Int) -> Pair<Int, Int>) {
+        var downX = 0f
+        var downY = 0f
+        tv.setOnTouchListener { _, e ->
+            if (e.action == MotionEvent.ACTION_DOWN) {
+                downX = e.x
+                downY = e.y
+            }
+            false
+        }
+        tv.setOnClickListener {
+            val off = tv.getOffsetForPosition(downX, downY)
+            if (off >= 0) {
+                val (o, para) = map(off)
+                onTapped(para, o)
+            }
+        }
+        tv.setOnLongClickListener {
+            val off = tv.getOffsetForPosition(downX, downY)
+            if (off >= 0) {
+                val (o, para) = map(off)
+                onLongPressed(para, o)
+            }
+            true
         }
     }
 
     companion object {
         private val SPEEDS = floatArrayOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
+        private const val CHARS_PER_PAGE = 1500
     }
 }

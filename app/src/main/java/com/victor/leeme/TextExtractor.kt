@@ -8,24 +8,28 @@ import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import org.jsoup.Jsoup
 
-/** Saca el texto de archivos (PDF / TXT) y de páginas web. Devuelve (título, texto). */
+/** Lo que se sacó de un archivo o página: título, texto y autor (si se encontró). */
+class Imported(val title: String, val text: String, val author: String = "")
+
+/** Saca el texto de archivos (PDF / TXT) y de páginas web. */
 object TextExtractor {
 
-    fun fromUri(ctx: Context, uri: Uri): Pair<String, String> {
+    fun fromUri(ctx: Context, uri: Uri): Imported {
         val name = queryName(ctx, uri) ?: "Documento"
         val type = ctx.contentResolver.getType(uri) ?: ""
         val isPdf = type == "application/pdf" || name.lowercase().endsWith(".pdf")
-        val raw = if (isPdf) {
-            readPdf(ctx, uri)
-        } else {
-            ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
-                ?: throw IllegalStateException("No se pudo abrir el archivo")
+        val title = name.substringBeforeLast('.').replace('_', ' ').trim().ifBlank { "Documento" }
+        if (isPdf) {
+            val (raw, author) = readPdf(ctx, uri)
+            return Imported(title, clean(raw, joinLines = true), author)
         }
-        val title = name.substringBeforeLast('.').ifBlank { "Documento" }
-        return title to clean(raw, joinLines = isPdf)
+        val raw = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+            ?: throw IllegalStateException("No se pudo abrir el archivo")
+        return Imported(title, clean(raw, joinLines = false))
     }
 
-    private fun readPdf(ctx: Context, uri: Uri): String {
+    /** Devuelve (texto, autor). El autor sale de los datos del PDF, si los tiene. */
+    private fun readPdf(ctx: Context, uri: Uri): Pair<String, String> {
         PDFBoxResourceLoader.init(ctx.applicationContext)
         val input = ctx.contentResolver.openInputStream(uri)
             ?: throw IllegalStateException("No se pudo abrir el PDF")
@@ -33,12 +37,21 @@ object TextExtractor {
             PDDocument.load(stream).use { doc ->
                 val stripper = PDFTextStripper()
                 stripper.setSortByPosition(true)
-                stripper.getText(doc)
+                val author = try { doc.documentInformation?.author?.trim() ?: "" } catch (e: Exception) { "" }
+                stripper.getText(doc) to cleanAuthor(author)
             }
         }
     }
 
-    fun fromUrl(url: String): Pair<String, String> {
+    /** Descarta "autores" que en realidad son nombres de programas o usuarios de PC. */
+    private fun cleanAuthor(a: String): String {
+        val low = a.lowercase()
+        val junk = listOf("microsoft", "adobe", "user", "usuario", "admin", "owner", "pc", "word", "acrobat", "writer")
+        if (a.length < 3 || a.length > 80 || junk.any { low == it || low.startsWith("$it ") }) return ""
+        return a
+    }
+
+    fun fromUrl(url: String): Imported {
         val doc = Jsoup.connect(url)
             .userAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36")
             .timeout(20000)
@@ -53,7 +66,9 @@ object TextExtractor {
             .filter { it.length > 1 }
         val text = if (parts.isNotEmpty()) parts.joinToString("\n\n") else root.text()
         val title = doc.title().ifBlank { url }
-        return title to clean(text, joinLines = false)
+        val author = (doc.selectFirst("meta[name=author]")?.attr("content")
+            ?: doc.selectFirst("meta[property=article:author]")?.attr("content") ?: "").trim()
+        return Imported(title, clean(text, joinLines = false), if (author.startsWith("http")) "" else author)
     }
 
     /** Ordena el texto: une renglones cortados (típico de PDF), saca guiones de corte y espacios de más. */

@@ -159,7 +159,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun importUrl(url: String) = runImport { TextExtractor.fromUrl(url) }
 
-    private fun runImport(work: () -> Pair<String, String>) {
+    private fun runImport(work: () -> Imported) {
         val dlg = MaterialAlertDialogBuilder(this)
             .setMessage("Cargando…")
             .setCancelable(false)
@@ -173,23 +173,35 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 dlg.dismiss()
-                result.onSuccess { (title, text) -> saveAndOpen(title, text) }
+                result.onSuccess { saveAndOpen(it.title, it.text, it.author) }
                 result.onFailure { toast("No pude cargarlo: ${it.message ?: it.javaClass.simpleName}") }
             }
         }.start()
     }
 
-    private fun saveAndOpen(title: String, text: String) {
+    private fun saveAndOpen(title: String, text: String, author: String = "") {
         if (text.isBlank()) {
             toast("No encontré texto para leer")
             return
         }
-        val doc = Storage.add(this, title.trim().ifBlank { "Sin título" }, text)
+        val doc = Storage.add(this, title.trim().ifBlank { "Sin título" }, text, author)
         open(doc.id)
     }
 
     private fun open(id: String) {
         startActivity(Intent(this, ReaderActivity::class.java).putExtra("id", id))
+    }
+
+    private fun bookOptions(doc: Doc) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(doc.title)
+            .setItems(arrayOf("✏️ Datos del libro (título, autor, temas)", "🗑 Borrar")) { _, which ->
+                when (which) {
+                    0 -> BookInfoDialog.show(this, doc.id) { refresh() }
+                    1 -> confirmDelete(doc)
+                }
+            }
+            .show()
     }
 
     private fun confirmDelete(doc: Doc) {
@@ -231,15 +243,23 @@ class MainActivity : AppCompatActivity() {
             val len = d.length.coerceAtLeast(1)
             val pct = (d.position.toLong() * 100 / len).toInt().coerceIn(0, 100)
             val minsLeft = ((d.length - d.position).coerceAtLeast(0) / CHARS_PER_MIN).coerceAtLeast(1)
-            h.subtitle.text = when {
+            val status = when {
                 d.position >= d.length -> "Terminado ✓"
                 d.position == 0 -> "Sin empezar · ~$minsLeft min"
                 else -> "$pct% leído · quedan ~$minsLeft min"
             }
+            val byLine = listOf(d.author, d.topicList().joinToString(", ")).filter { it.isNotBlank() }
+                .joinToString(" · ")
+            val statusLine = if (d.bookmark >= 0) {
+                "$status · 🔖 marcador en ${(d.bookmark.toLong() * 100 / len).toInt().coerceIn(0, 100)}%"
+            } else {
+                status
+            }
+            h.subtitle.text = if (byLine.isNotEmpty()) "$byLine\n$statusLine" else statusLine
             h.progress.max = 100
             h.progress.setProgressCompat(pct, false)
             h.itemView.setOnClickListener { open(d.id) }
-            h.itemView.setOnLongClickListener { confirmDelete(d); true }
+            h.itemView.setOnLongClickListener { bookOptions(d); true }
         }
     }
 

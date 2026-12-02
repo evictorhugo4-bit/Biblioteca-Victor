@@ -1,13 +1,22 @@
 # Biblioteca Victor — biblioteca con lectura en voz alta (estilo Speechify)
 
-- **Índice maestro:** busca un tema en todos los libros a la vez (sin importar tildes ni mayúsculas;
+- **Índice maestro** en estilo papel, ordenado por **Título, Autor o Tema**. Cada libro tiene autor
+  (se toma del PDF si lo trae) y temas (los cargás vos: mantené apretado un libro → Datos del libro).
+  Lista todos los títulos de los libros de la A a la Z (agrupados por letra). Al escribir,
+  primero muestra los títulos que coinciden y después busca un tema en todos los libros a la vez (sin importar tildes ni mayúsculas;
   "salv" encuentra salvación, salvador, etc.; con varias palabras busca párrafos que tengan todas)
   y abre el libro justo en ese lugar.
 - Lee en voz alta texto pegado, PDF, TXT o páginas web (también desde "Compartir" en otras apps).
 - Resalta la oración y la palabra que está leyendo, y va bajando sola.
 - Guarda dónde quedaste (palabra exacta) en cada documento.
 - **Sigue leyendo con la pantalla bloqueada o con la app minimizada**, con controles en la notificación, la pantalla de bloqueo y los auriculares (pausa sola si desenchufás los auriculares o entra una llamada).
-- Tocá cualquier palabra para leer desde ahí. Velocidad 0.75x a 3x, elección de voz, tamaño de letra.
+- Tocá cualquier palabra para leer desde ahí. **Leer** arranca desde lo que estás viendo en pantalla
+  (si lo que se venía leyendo está a la vista, sigue desde ahí).
+- Página con aspecto de **libro de papel**: hoja crema, letra con serifa, texto justificado con sangría,
+  títulos centrados y número de página. También modo Blanco y Noche (menú ⋮ → Apariencia).
+- **Modo páginas**: se pasan las hojas de costado como un libro; la página se da vuelta sola cuando la
+  lectura llega al final de la hoja (menú ⋮ → Modo: páginas ↔ continuo).
+- **Marcador** 🔖: botón arriba o mantené apretada una palabra. Si el libro tiene marcador, se abre ahí. Velocidad 0.75x a 3x, elección de voz, tamaño de letra.
 
 ## Cómo sacar el APK
 
@@ -26,3 +35,4 @@ En el celular: permití "instalar apps de origen desconocido" para el navegador 
 - Los PDF escaneados (fotos) no tienen texto; para esos haría falta OCR.
 - Si el celular corta la lectura al bloquearlo (pasa en algunos Xiaomi, Samsung, Motorola), en Ajustes → Apps → Biblioteca Victor → Batería
   elegí **Sin restricciones**.
+- Letra de libro: **Gelasio** (licencia SIL Open Font License, ver FUENTE-Gelasio-LICENCIA-OFL.txt).

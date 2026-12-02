@@ -1,9 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<menu xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto">
-    <item android:id="@+id/font_smaller" android:title="A−" app:showAsAction="always" />
-    <item android:id="@+id/font_bigger" android:title="A+" app:showAsAction="always" />
-    <item android:id="@+id/voice" android:title="Elegir voz" app:showAsAction="never" />
-    <item android:id="@+id/restart" android:title="Empezar de nuevo" app:showAsAction="never" />
-    <item android:id="@+id/stop" android:title="Cerrar el reproductor" app:showAsAction="never" />
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@+id/info" android:title="Datos del libro (autor, temas)" />
+    <item android:id="@+id/mode" android:title="Modo: páginas ↔ continuo" />
+    <item android:id="@+id/look" android:title="Apariencia (papel, blanco, noche)" />
+    <item android:id="@+id/font_bigger" android:title="Letra más grande" />
+    <item android:id="@+id/font_smaller" android:title="Letra más chica" />
+    <item android:id="@+id/go_bookmark" android:title="Ir al marcador" />
+    <item android:id="@+id/remove_bookmark" android:title="Quitar el marcador" />
+    <item android:id="@+id/voice" android:title="Elegir voz" />
+    <item android:id="@+id/restart" android:title="Empezar de nuevo" />
+    <item android:id="@+id/stop" android:title="Cerrar el reproductor" />
+    <item android:id="@+id/bookmark" android:title="Marcador" android:visible="false" />
 </menu>

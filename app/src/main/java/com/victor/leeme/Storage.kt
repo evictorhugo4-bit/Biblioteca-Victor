@@ -11,8 +11,15 @@ data class Doc(
     var title: String,
     var length: Int,
     var position: Int,
-    var updatedAt: Long
-)
+    var updatedAt: Long,
+    var bookmark: Int = -1,
+    var author: String = "",
+    /** Temas separados por coma, ej: "gracia, fe, oración" */
+    var topics: String = ""
+) {
+    fun topicList(): List<String> =
+        topics.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+}
 
 /** Guarda los documentos y la posición de lectura de cada uno en el almacenamiento interno. */
 object Storage {
@@ -40,7 +47,10 @@ object Storage {
                         o.getString("title"),
                         o.getInt("length"),
                         o.getInt("position"),
-                        o.getLong("updatedAt")
+                        o.getLong("updatedAt"),
+                        o.optInt("bookmark", -1),
+                        o.optString("author", ""),
+                        o.optString("topics", "")
                     )
                 )
             }
@@ -62,6 +72,9 @@ object Storage {
                     .put("length", d.length)
                     .put("position", d.position)
                     .put("updatedAt", d.updatedAt)
+                    .put("bookmark", d.bookmark)
+                    .put("author", d.author)
+                    .put("topics", d.topics)
             )
         }
         val target = indexFile(ctx)
@@ -74,8 +87,11 @@ object Storage {
     }
 
     @Synchronized
-    fun add(ctx: Context, title: String, text: String): Doc {
-        val doc = Doc(UUID.randomUUID().toString(), title, text.length, 0, System.currentTimeMillis())
+    fun add(ctx: Context, title: String, text: String, author: String = ""): Doc {
+        val doc = Doc(
+            UUID.randomUUID().toString(), title, text.length, 0, System.currentTimeMillis(),
+            author = author.trim()
+        )
         textFile(ctx, doc.id).writeText(text)
         val docs = list(ctx)
         docs.add(0, doc)
@@ -97,6 +113,39 @@ object Storage {
         val d = docs.firstOrNull { it.id == id } ?: return
         if (d.position == position) return
         d.position = position
+        d.updatedAt = System.currentTimeMillis()
+        saveList(ctx, docs)
+    }
+
+    /** Cambia título, autor y temas de un libro. */
+    @Synchronized
+    fun updateInfo(ctx: Context, id: String, title: String, author: String, topics: String) {
+        val docs = list(ctx)
+        val d = docs.firstOrNull { it.id == id } ?: return
+        d.title = title.trim().ifBlank { d.title }
+        d.author = author.trim()
+        d.topics = topics.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }.joinToString(", ")
+        saveList(ctx, docs)
+    }
+
+    /** Todos los temas usados en la biblioteca (para sugerirlos). */
+    @Synchronized
+    fun allTopics(ctx: Context): List<String> =
+        list(ctx).flatMap { it.topicList() }.distinctBy { it.lowercase() }.sortedBy { it.lowercase() }
+
+    /** Todos los autores usados (para sugerirlos). */
+    @Synchronized
+    fun allAuthors(ctx: Context): List<String> =
+        list(ctx).map { it.author.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
+            .sortedBy { it.lowercase() }
+
+    /** Marcador del libro (-1 = sin marcador). */
+    @Synchronized
+    fun setBookmark(ctx: Context, id: String, position: Int) {
+        val docs = list(ctx)
+        val d = docs.firstOrNull { it.id == id } ?: return
+        d.bookmark = position
         d.updatedAt = System.currentTimeMillis()
         saveList(ctx, docs)
     }
