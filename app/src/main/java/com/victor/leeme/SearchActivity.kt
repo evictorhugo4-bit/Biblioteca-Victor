@@ -8,6 +8,9 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
@@ -38,7 +41,12 @@ class SearchActivity : AppCompatActivity() {
         class Header(val group: SearchIndex.Group) : Row()
         class Item(val group: SearchIndex.Group, val hit: SearchIndex.Hit) : Row()
         /** kind: 0 = letra grande, 1 = grupo (autor o tema), 2 = sección */
-        class Label(val text: String, val kind: Int, val count: Int = 0, val empty: Boolean = false) : Row()
+        class Label(
+            val text: String, val kind: Int, val count: Int = 0, val empty: Boolean = false,
+            val unit: String = "libro"
+        ) : Row()
+        /** Un título interno de un libro: "La gracia y la ley (Zaldívar)" → abre el libro en ese lugar */
+        class Ref(val entry: SearchIndex.Entry, val title: String, val pos: Int) : Row()
         class Book(val entry: SearchIndex.Entry, val showAuthor: Boolean, val showTopics: Boolean) : Row()
     }
 
@@ -216,30 +224,74 @@ class SearchActivity : AppCompatActivity() {
                     books.forEach { out.add(Row.Book(it, showAuthor = false, showTopics = true)) }
                 }
             }
-            else -> {
-                val map = LinkedHashMap<String, MutableList<SearchIndex.Entry>>()
-                val names = HashMap<String, String>()
-                val none = ArrayList<SearchIndex.Entry>()
-                for (e in byTitle) {
-                    if (e.topics.isEmpty()) none.add(e)
-                    for (t in e.topics) {
-                        val key = SearchIndex.fold(t.trim())
-                        names.putIfAbsent(key, topicLabel(t))
-                        map.getOrPut(key) { ArrayList() }.add(e)
-                    }
-                }
-                for (k in map.keys.sortedWith { a, b -> collator.compare(names[a], names[b]) }) {
-                    val books = map.getValue(k)
-                    out.add(Row.Label(names.getValue(k), 1, books.size))
-                    books.forEach { out.add(Row.Book(it, showAuthor = true, showTopics = false)) }
-                }
-                if (none.isNotEmpty()) {
-                    out.add(Row.Label("Sin tema", 1, none.size, empty = true))
-                    none.forEach { out.add(Row.Book(it, showAuthor = true, showTopics = false)) }
-                }
-            }
+            else -> buildTopicIndex(byTitle, out)
         }
         return out
+    }
+
+    /**
+     * Índice por temas: cada palabra importante de los títulos internos de todos los libros,
+     * con los títulos que la contienen y el autor al lado. Ej:
+     * GRACIA → Gracia en el Antiguo Testamento (Zaldívar), La gracia y la ley (Zaldívar), Gracia y Abraham (Pérez)
+     */
+    private fun buildTopicIndex(books: List<SearchIndex.Entry>, out: ArrayList<Row>) {
+        val refs = HashMap<String, MutableList<Row.Ref>>()
+        val forms = HashMap<String, HashMap<String, Int>>()
+        val noTitles = ArrayList<SearchIndex.Entry>()
+
+        fun add(key: String, form: String, ref: Row.Ref) {
+            refs.getOrPut(key) { ArrayList() }.add(ref)
+            val f = forms.getOrPut(key) { HashMap() }
+            f[form] = (f[form] ?: 0) + 1
+        }
+
+        for (e in books) {
+            if (e.headings.isEmpty() && e.topics.isEmpty()) noTitles.add(e)
+            for (h in e.headings) {
+                val words = h.title.split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
+                for (k in Headings.keywords(h.title)) {
+                    val form = words.firstOrNull { SearchIndex.fold(it) == k } ?: k
+                    add(k, form, Row.Ref(e, h.title, h.pos))
+                }
+            }
+            // Temas cargados a mano: el libro entero va en ese tema
+            for (t in e.topics) add(SearchIndex.fold(t.trim()), t.trim(), Row.Ref(e, e.title, -1))
+        }
+
+        // Plurales juntos: "gracias" va con "gracia", "leyes" con "ley"
+        for (k in refs.keys.sortedByDescending { it.length }) {
+            val base = when {
+                k.endsWith("es") && refs.containsKey(k.dropLast(2)) -> k.dropLast(2)
+                k.endsWith("s") && refs.containsKey(k.dropLast(1)) -> k.dropLast(1)
+                else -> null
+            } ?: continue
+            refs.getValue(base).addAll(refs.remove(k)!!)
+            forms.remove(k)
+        }
+
+        fun display(k: String): String {
+            val f = forms[k] ?: return k
+            val best = f.entries.maxByOrNull { it.value }?.key ?: k
+            return best.uppercase(Locale("es"))
+        }
+
+        for (k in refs.keys.sortedWith { a, b -> collator.compare(display(a), display(b)) }) {
+            val list = refs.getValue(k).distinctBy { it.entry.id + "#" + it.pos + "#" + it.title }
+                .sortedWith { a, b -> collator.compare(a.title, b.title) }
+            out.add(Row.Label(display(k), 1, list.size, unit = "título"))
+            out.addAll(list)
+        }
+        if (noTitles.isNotEmpty()) {
+            out.add(Row.Label("Libros sin títulos detectados", 1, noTitles.size, empty = true))
+            noTitles.forEach { out.add(Row.Book(it, showAuthor = true, showTopics = false)) }
+        }
+    }
+
+    /** "Zaldívar" para "José Zaldívar"; si no hay autor, el título del libro. */
+    private fun shortAuthor(e: SearchIndex.Entry): String {
+        val a = e.author.trim()
+        if (a.isEmpty()) return e.title
+        return a.split(' ').lastOrNull { it.trim('.', ',').length > 1 }?.trim('.', ',') ?: a
     }
 
     private fun showIndex() {
@@ -254,8 +306,11 @@ class SearchActivity : AppCompatActivity() {
             es.isEmpty() -> "Todavía no hay libros en la biblioteca."
             sortMode == 1 && es.all { it.author.isBlank() } ->
                 "Todavía no cargaste autores. Mantené apretado un libro → Datos del libro."
-            sortMode == 2 && es.all { it.topics.isEmpty() } ->
-                "Todavía no cargaste temas. Mantené apretado un libro → Datos del libro."
+            sortMode == 2 -> {
+                val n = es.sumOf { it.headings.size }
+                "$n títulos de ${es.size} ${if (es.size == 1) "libro" else "libros"}, ordenados por tema · " +
+                    "tocá uno para abrir el libro ahí"
+            }
             else -> "${es.size} ${if (es.size == 1) "libro" else "libros"} · tocá uno para abrirlo, " +
                 "mantenelo apretado para cambiar autor o temas"
         }
@@ -280,6 +335,13 @@ class SearchActivity : AppCompatActivity() {
             return
         }
         val bookHits = matchBooks(es, q)
+        val qWords = SearchIndex.fold(q).split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+        val titleHits = ArrayList<Row.Ref>()
+        for (e in es) for (h in e.headings) {
+            val f = SearchIndex.fold(h.title)
+            if (qWords.all { f.contains(it) }) titleHits.add(Row.Ref(e, h.title, h.pos))
+            if (titleHits.size >= 400) break
+        }
         status.text = "Buscando…"
         Thread {
             val groups = try {
@@ -294,7 +356,11 @@ class SearchActivity : AppCompatActivity() {
                     rows.add(Row.Label("Libros que coinciden (título, autor o tema)", 2))
                     rows.addAll(buildIndex(bookHits))
                 }
-                if (groups.isNotEmpty()) rows.add(Row.Label("Dentro de los libros", 2))
+                if (titleHits.isNotEmpty()) {
+                    rows.add(Row.Label("Títulos dentro de los libros", 2))
+                    rows.addAll(titleHits.sortedWith { a, b -> collator.compare(a.title, b.title) })
+                }
+                if (groups.isNotEmpty()) rows.add(Row.Label("En el texto de los libros", 2))
                 for (g in groups) {
                     rows.add(Row.Header(g))
                     for (h in g.hits) rows.add(Row.Item(g, h))
@@ -304,9 +370,9 @@ class SearchActivity : AppCompatActivity() {
                 list.scrollToPosition(0)
                 val total = groups.sumOf { it.count }
                 status.text = when {
-                    groups.isEmpty() && bookHits.isEmpty() -> "No encontré «$q» en ningún libro."
+                    groups.isEmpty() && bookHits.isEmpty() && titleHits.isEmpty() -> "No encontré «$q» en ningún libro."
                     groups.isEmpty() -> "«$q»: ${bookHits.size} ${if (bookHits.size == 1) "libro" else "libros"}"
-                    else -> "${bookHits.size} ${if (bookHits.size == 1) "libro" else "libros"} por título, autor o tema · " +
+                    else -> "${titleHits.size} ${if (titleHits.size == 1) "título" else "títulos"} · " +
                         "$total ${if (total == 1) "resultado" else "resultados"} en el texto"
                 }
             }
@@ -362,6 +428,7 @@ class SearchActivity : AppCompatActivity() {
             is Row.Item -> 1
             is Row.Label -> 2 + r.kind
             is Row.Book -> 5
+            is Row.Ref -> 5
         }
 
         override fun getItemCount() = rows.size
@@ -383,7 +450,7 @@ class SearchActivity : AppCompatActivity() {
                 is Row.Label -> {
                     val tv = (holder as LabelHolder).text
                     if (row.kind == 1) {
-                        val n = "${row.count} ${if (row.count == 1) "libro" else "libros"}"
+                        val n = "${row.count} ${if (row.count == 1) row.unit else row.unit + "s"}"
                         tv.text = "${row.text}  ·  $n"
                         tv.setTextColor(if (row.empty) look.muted else look.accent)
                         tv.setTypeface(libro, if (row.empty) Typeface.ITALIC else Typeface.BOLD)
@@ -405,6 +472,23 @@ class SearchActivity : AppCompatActivity() {
                     h.info.text = parts.joinToString(" · ")
                     h.info.setTextColor(look.muted)
                     h.itemView.setOnClickListener { open(e.id, -1) }
+                    h.itemView.setOnLongClickListener { editBook(e.id); true }
+                }
+                is Row.Ref -> {
+                    val h = holder as BookHolder
+                    val e = row.entry
+                    val who = " (${shortAuthor(e)})"
+                    val sb = SpannableStringBuilder(row.title).append(who)
+                    sb.setSpan(
+                        ForegroundColorSpan(look.muted), row.title.length, sb.length,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
+                    h.title.text = sb
+                    h.title.setTextColor(look.text)
+                    h.icon.imageTintList = ColorStateList.valueOf(look.accent)
+                    h.info.text = if (row.pos >= 0) "en «${e.title}»" else "libro completo"
+                    h.info.setTextColor(look.muted)
+                    h.itemView.setOnClickListener { open(e.id, row.pos) }
                     h.itemView.setOnLongClickListener { editBook(e.id); true }
                 }
                 is Row.Header -> {

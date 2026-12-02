@@ -50,6 +50,17 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refresh()
+        pendingInfoFor?.let { id ->
+            pendingInfoFor = null
+            if (Storage.get(this, id)?.author.isNullOrBlank()) {
+                MaterialAlertDialogBuilder(this)
+                    .setTitle("¿Quién es el autor?")
+                    .setMessage("Si cargás el autor, en el Índice maestro va a aparecer al lado de cada título de este libro, por ejemplo: «La gracia y la ley (Zaldívar)».")
+                    .setPositiveButton("Cargar ahora") { _, _ -> BookInfoDialog.show(this, id) { refresh() } }
+                    .setNegativeButton("Más tarde", null)
+                    .show()
+            }
+        }
     }
 
     private fun refresh() {
@@ -166,27 +177,41 @@ class MainActivity : AppCompatActivity() {
             .show()
         Thread {
             val result = try {
-                Result.success(work())
+                val imp = work()
+                // Escanea el libro y saca sus títulos internos (capítulos, secciones)
+                val heads = try { Headings.extract(imp.text, imp.outline, imp.title) } catch (e: Throwable) { emptyList() }
+                Result.success(imp to heads)
             } catch (e: Throwable) {
                 Result.failure(e)
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 dlg.dismiss()
-                result.onSuccess { saveAndOpen(it.title, it.text, it.author) }
+                result.onSuccess { (imp, heads) -> saveAndOpen(imp.title, imp.text, imp.author, heads) }
                 result.onFailure { toast("No pude cargarlo: ${it.message ?: it.javaClass.simpleName}") }
             }
         }.start()
     }
 
-    private fun saveAndOpen(title: String, text: String, author: String = "") {
+    private fun saveAndOpen(title: String, text: String, author: String = "", headings: List<Heading>? = null) {
         if (text.isBlank()) {
             toast("No encontré texto para leer")
             return
         }
-        val doc = Storage.add(this, title.trim().ifBlank { "Sin título" }, text, author)
+        val cleanTitle = title.trim().ifBlank { "Sin título" }
+        val doc = Storage.add(this, cleanTitle, text, author)
+        val heads = headings ?: Headings.extract(text, emptyList(), cleanTitle)
+        Storage.saveHeadings(this, doc.id, heads)
+        if (heads.isNotEmpty()) {
+            toast("Encontré ${heads.size} ${if (heads.size == 1) "título" else "títulos"} dentro del libro. Ya están en el Índice maestro.")
+        }
         open(doc.id)
+        // Si el libro no tiene autor, se ofrece cargarlo para que aparezca al lado de sus títulos
+        if (doc.author.isBlank()) pendingInfoFor = doc.id
     }
+
+    /** Libro recién agregado sin autor: al volver a la biblioteca se ofrece completar sus datos. */
+    private var pendingInfoFor: String? = null
 
     private fun open(id: String) {
         startActivity(Intent(this, ReaderActivity::class.java).putExtra("id", id))
@@ -195,13 +220,29 @@ class MainActivity : AppCompatActivity() {
     private fun bookOptions(doc: Doc) {
         MaterialAlertDialogBuilder(this)
             .setTitle(doc.title)
-            .setItems(arrayOf("✏️ Datos del libro (título, autor, temas)", "🗑 Borrar")) { _, which ->
+            .setItems(
+                arrayOf("✏️ Datos del libro (título, autor, temas)", "🔍 Volver a escanear sus títulos", "🗑 Borrar")
+            ) { _, which ->
                 when (which) {
                     0 -> BookInfoDialog.show(this, doc.id) { refresh() }
-                    1 -> confirmDelete(doc)
+                    1 -> rescan(doc)
+                    2 -> confirmDelete(doc)
                 }
             }
             .show()
+    }
+
+    private fun rescan(doc: Doc) {
+        Thread {
+            val heads = try {
+                Headings.extract(Storage.text(this, doc.id), emptyList(), doc.title)
+            } catch (e: Throwable) {
+                emptyList()
+            }
+            Storage.saveHeadings(this, doc.id, heads)
+            SearchIndex.invalidate(doc.id)
+            runOnUiThread { toast("Encontré ${heads.size} títulos en «${doc.title}».") }
+        }.start()
     }
 
     private fun confirmDelete(doc: Doc) {

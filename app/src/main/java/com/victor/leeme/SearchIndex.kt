@@ -18,8 +18,15 @@ object SearchIndex {
 
     class Entry(
         val id: String, var title: String, val length: Int, val folded: String,
-        var author: String = "", var topics: List<String> = emptyList()
+        var author: String = "", var topics: List<String> = emptyList(),
+        var headings: List<Heading> = emptyList()
     )
+
+    /** Olvida lo que había en memoria de un libro (por ejemplo, después de volver a escanearlo). */
+    @Synchronized
+    fun invalidate(id: String) {
+        cache.remove(id)
+    }
 
     class Hit(val pos: Int, val percent: Int, val snippet: CharSequence)
 
@@ -44,7 +51,10 @@ object SearchIndex {
                 cached.topics = d.topicList()
                 cached
             } else {
-                val e = Entry(d.id, d.title, d.length, fold(Storage.text(ctx, d.id)), d.author, d.topicList())
+                val e = Entry(
+                    d.id, d.title, d.length, fold(Storage.text(ctx, d.id)), d.author, d.topicList(),
+                    Storage.headingsOrScan(ctx, d.id)
+                )
                 cache[d.id] = e
                 e
             }

@@ -156,5 +156,30 @@ object Storage {
         docs.removeAll { it.id == id }
         saveList(ctx, docs)
         textFile(ctx, id).delete()
+        headingsFile(ctx, id).delete()
+    }
+
+    // ---------- Títulos internos (se guardan para no escanear de nuevo) ----------
+
+    private fun headingsFile(ctx: Context, id: String) =
+        File(File(ctx.filesDir, "docs").apply { mkdirs() }, "$id.titulos.json")
+
+    fun saveHeadings(ctx: Context, id: String, list: List<Heading>) {
+        headingsFile(ctx, id).writeText(Headings.toJson(list))
+    }
+
+    /** Títulos guardados, o null si este libro todavía no se escaneó. */
+    fun loadHeadings(ctx: Context, id: String): List<Heading>? {
+        val f = headingsFile(ctx, id)
+        return if (f.exists()) Headings.fromJson(f.readText()) else null
+    }
+
+    /** Devuelve los títulos guardados; si no hay, escanea el libro (sin el índice del PDF) y los guarda. */
+    fun headingsOrScan(ctx: Context, id: String): List<Heading> {
+        loadHeadings(ctx, id)?.let { return it }
+        val doc = get(ctx, id) ?: return emptyList()
+        val list = Headings.extract(text(ctx, id), emptyList(), doc.title)
+        saveHeadings(ctx, id, list)
+        return list
     }
 }

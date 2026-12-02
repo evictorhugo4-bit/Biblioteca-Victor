@@ -709,6 +709,33 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
     /** Título o subtítulo: renglón corto sin punto final (ej: "Capítulo 3", "La gracia de Dios"). */
     private fun isHeading(t: TextStructure, idx: Int): Boolean = Paginator.isHeading(t, idx)
 
+    // ---------- Índice del libro (sus títulos internos) ----------
+
+    private fun showContents() {
+        Thread {
+            val heads = try { Storage.headingsOrScan(this, docId) } catch (e: Throwable) { emptyList() }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                if (heads.isEmpty()) {
+                    Toast.makeText(this, "No encontré títulos dentro de este libro", Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                val labels = heads.map { h ->
+                    if (pageMode && pages.isNotEmpty()) "${h.title}  ·  pág. ${Paginator.pageAt(pages, h.pos) + 1}"
+                    else "${h.title}  ·  ${pctOf(h.pos)}%"
+                }.toTypedArray()
+                MaterialAlertDialogBuilder(this)
+                    .setTitle("Índice de este libro")
+                    .setItems(labels) { _, which ->
+                        service?.jumpTo(heads[which].pos)
+                        scrollToCurrent()
+                    }
+                    .setNegativeButton("Cerrar", null)
+                    .show()
+            }
+        }.start()
+    }
+
     // ---------- Modo páginas ----------
 
     private fun showMode() {
@@ -781,6 +808,7 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
             R.id.font_bigger -> setFont(fontSize + 2f)
             R.id.bookmark -> onBookmarkButton()
             R.id.look -> chooseLook()
+            R.id.toc -> showContents()
             R.id.info -> BookInfoDialog.show(this, docId) {
                 Storage.get(this, docId)?.let { bookTitle.text = it.title }
             }
