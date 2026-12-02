@@ -1,0 +1,28 @@
+# Biblioteca Victor — biblioteca con lectura en voz alta (estilo Speechify)
+
+- **Índice maestro:** busca un tema en todos los libros a la vez (sin importar tildes ni mayúsculas;
+  "salv" encuentra salvación, salvador, etc.; con varias palabras busca párrafos que tengan todas)
+  y abre el libro justo en ese lugar.
+- Lee en voz alta texto pegado, PDF, TXT o páginas web (también desde "Compartir" en otras apps).
+- Resalta la oración y la palabra que está leyendo, y va bajando sola.
+- Guarda dónde quedaste (palabra exacta) en cada documento.
+- **Sigue leyendo con la pantalla bloqueada o con la app minimizada**, con controles en la notificación, la pantalla de bloqueo y los auriculares (pausa sola si desenchufás los auriculares o entra una llamada).
+- Tocá cualquier palabra para leer desde ahí. Velocidad 0.75x a 3x, elección de voz, tamaño de letra.
+
+## Cómo sacar el APK
+
+**Opción A — GitHub (sin instalar nada):**
+1. Creá un repo nuevo en GitHub y subí esta carpeta tal cual.
+2. Entrá a la pestaña *Actions* → "Compilar APK" (arranca solo con cada push, o con *Run workflow*).
+3. Cuando termine (~5 min), bajá el artefacto **BibliotecaVictor-apk**, descomprimilo y pasale el `.apk` al celular.
+
+**Opción B — Android Studio:** File → Open → esta carpeta → Build → Build APK(s).
+
+En el celular: permití "instalar apps de origen desconocido" para el navegador o el administrador de archivos.
+
+## Notas
+- La voz usa el motor de texto a voz del teléfono. Con "Servicios de voz de Google" se resalta palabra por palabra;
+  algunos motores (p. ej. Samsung) solo avisan por oración, y en ese caso se resalta la oración.
+- Los PDF escaneados (fotos) no tienen texto; para esos haría falta OCR.
+- Si el celular corta la lectura al bloquearlo (pasa en algunos Xiaomi, Samsung, Motorola), en Ajustes → Apps → Biblioteca Victor → Batería
+  elegí **Sin restricciones**.

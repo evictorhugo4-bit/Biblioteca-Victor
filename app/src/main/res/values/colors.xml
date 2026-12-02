@@ -1,0 +1,10 @@
+<resources>
+    <color name="brand">#5E35B1</color>
+    <color name="brand_light">#7C4DFF</color>
+    <color name="hl_sentence">#337C4DFF</color>
+    <color name="hl_word_bg">#7C4DFF</color>
+    <color name="hl_word_fg">#FFFFFF</color>
+    <color name="icon_bg">#5E35B1</color>
+    <color name="hl_search_bg">#FFD54F</color>
+    <color name="hl_search_fg">#1C1B1F</color>
+</resources>

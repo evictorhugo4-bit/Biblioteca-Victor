@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.Leeme" parent="Theme.Material3.DayNight">
+        <item name="colorPrimary">@color/brand_light</item>
+        <item name="colorSecondary">@color/brand</item>
+    </style>
+</resources>
