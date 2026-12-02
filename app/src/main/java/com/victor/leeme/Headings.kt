@@ -19,11 +19,91 @@ object Headings {
     )
     private val onlyNumber = Regex("^[\\divxlcdmIVXLCDM.\\-–— ]+$")
 
+    /**
+     * Orden de preferencia:
+     * 1) el índice que trae el PDF (marcadores),
+     * 2) la página "Índice" / "Contenido" impresa en el libro,
+     * 3) renglones con forma de título.
+     */
     fun extract(text: String, outline: List<String>, bookTitle: String): List<Heading> {
         val fromOutline = fromOutline(text, outline)
         if (fromOutline.size >= 3) return fromOutline
+        val fromToc = fromOutline(text, parseToc(text))
+        if (fromToc.size >= 3) return fromToc
         val guessed = guess(text, bookTitle)
-        return if (guessed.size >= fromOutline.size) guessed else fromOutline
+        return listOf(guessed, fromToc, fromOutline).maxByOrNull { it.size } ?: emptyList()
+    }
+
+    // ---------- Página de índice impresa ----------
+
+    private val tocHeader = Regex(
+        "^(indice|indice general|indice de contenidos?|contenidos?|tabla de contenidos?|sumario)\\s*[:.]?$"
+    )
+    private val tocLine = Regex("^(.*?\\p{L}.*?)(?:\\s*[.·…_\\-]{2,}\\s*|\\s+)(\\d{1,4})$")
+    private val tocLeader = Regex("(\\p{L}[^\\n]{1,120}?)\\s*[.·…_]{3,}\\s*(\\d{1,4})")
+
+    /**
+     * Lee la página de "Índice" o "Contenido" del libro y separa cada título.
+     * Ej: "La gracia y la ley ........ 41" → "La gracia y la ley".
+     */
+    fun parseToc(text: String): List<String> {
+        val lines = text.split('\n')
+        var best: List<String> = emptyList()
+        for (i in lines.indices) {
+            val head = SearchIndex.fold(lines[i].trim())
+            val alone = head.length <= 30 && tocHeader.matches(head)
+            // Índice pegado en un solo párrafo: "ÍNDICE Introducción ..... 7 La gracia ..... 15"
+            val glued = !alone && tocStart.containsMatchIn(head) && head.contains("...")
+            if (!alone && !glued) continue
+            // Renglón por renglón: "Título .... 15"
+            val found = ArrayList<String>()
+            var misses = 0
+            var j = i + 1
+            while (j < lines.size && j < i + 800 && found.size < 600) {
+                val line = lines[j].trim()
+                j++
+                if (line.isEmpty()) continue
+                val m = tocLine.matchEntire(line)
+                val title = m?.groupValues?.get(1)?.let { cleanTitle(it) }
+                if (title != null) {
+                    found.add(title)
+                    misses = 0
+                } else if (found.size >= 3 && ++misses > 12) {
+                    break
+                } else if (found.isEmpty() && j > i + 40) {
+                    break
+                }
+            }
+            // Si los renglones quedaron pegados, se separa por los puntitos "......"
+            if (found.size < 3) {
+                val start = lines.take(if (glued) i else i + 1).sumOf { it.length + 1 }
+                val window = text.substring(start.coerceAtMost(text.length), (start + 8000).coerceAtMost(text.length))
+                found.clear()
+                for (m in tocLeader.findAll(window)) {
+                    cleanTitle(m.groupValues[1])?.let { found.add(it) }
+                    if (found.size >= 600) break
+                }
+            }
+            if (found.size > best.size) best = found.toList()
+        }
+        return best.distinct()
+    }
+
+    private val tocStart = Regex("^(indice general|indice|contenidos?|sumario|tabla de contenidos?)\\b")
+
+    private fun cleanTitle(raw: String): String? {
+        var t = raw.trim().trimEnd('.', '·', '…', '_', '-', ' ', ',').replace(Regex("\\s+"), " ")
+        // Saca la palabra "Índice" si quedó pegada al primer título
+        val firstWord = t.substringBefore(' ')
+        if (firstWord.length > 3 && firstWord == firstWord.uppercase()) {
+            tocStart.find(SearchIndex.fold(t))?.let { m ->
+                if (m.range.last + 1 < t.length) t = t.substring(m.range.last + 1).trim()
+            }
+        }
+        if (t.length < 2 || t.length > 120) return null
+        if (t.count { it.isLetter() } < 2) return null
+        if (tocHeader.matches(SearchIndex.fold(t))) return null
+        return t
     }
 
     /** Ubica en el texto cada título del índice del PDF, en orden. */
@@ -31,12 +111,23 @@ object Headings {
         if (outline.isEmpty()) return emptyList()
         val folded = SearchIndex.fold(text)
         val out = ArrayList<Heading>()
-        var from = 0
+        // Los títulos aparecen primero en la página de índice; el capítulo de verdad está después.
+        // Si casi todos aparecen amontonados en un mismo lugar, ese lugar es el índice y se saltea.
+        val firsts = outline.map { SearchIndex.fold(it.trim().trimEnd('.', ':')) }
+            .filter { it.length >= 3 }.map { folded.indexOf(it) }.filter { it >= 0 }.sorted()
+        var skipTo = 0
+        if (firsts.size >= 3) {
+            val gaps = firsts.zipWithNext { a, b -> b - a }.sorted()
+            val medianGap = gaps[gaps.size / 2]
+            if (medianGap < 250) skipTo = firsts.last() + 1
+        }
+        var from = skipTo
         for (raw in outline) {
             val title = raw.trim().trimEnd('.', ':')
             if (title.length < 3 || title.length > 150 || onlyNumber.matches(title)) continue
             val key = SearchIndex.fold(title)
             var at = folded.indexOf(key, from)
+            if (at < 0 && skipTo > 0) at = folded.indexOf(key, skipTo)
             if (at < 0) at = folded.indexOf(key)
             if (at < 0) {
                 // A veces el título del índice no aparece igual en el texto: se prueba con el comienzo

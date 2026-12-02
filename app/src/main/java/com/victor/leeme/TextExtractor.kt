@@ -52,7 +52,16 @@ object TextExtractor {
                     doc.documentCatalog?.documentOutline?.let { collectOutline(it.firstChild, 0, outline) }
                 } catch (e: Exception) {
                 }
-                PdfData(stripper.getText(doc), cleanAuthor(author), outline)
+                val raw = stripper.getText(doc)
+                // Sin marcadores: se lee la página "Índice"/"Contenido" del libro (con los renglones intactos)
+                if (outline.size < 3) {
+                    val toc = try { Headings.parseToc(raw.replace("\r\n", "\n").replace('\r', '\n')) } catch (e: Exception) { emptyList() }
+                    if (toc.size > outline.size) {
+                        outline.clear()
+                        outline.addAll(toc)
+                    }
+                }
+                PdfData(raw, cleanAuthor(author), outline)
             }
         }
     }

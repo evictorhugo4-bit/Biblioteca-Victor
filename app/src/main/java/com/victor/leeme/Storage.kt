@@ -162,7 +162,7 @@ object Storage {
     // ---------- Títulos internos (se guardan para no escanear de nuevo) ----------
 
     private fun headingsFile(ctx: Context, id: String) =
-        File(File(ctx.filesDir, "docs").apply { mkdirs() }, "$id.titulos.json")
+        File(File(ctx.filesDir, "docs").apply { mkdirs() }, "$id.titulos2.json")
 
     fun saveHeadings(ctx: Context, id: String, list: List<Heading>) {
         headingsFile(ctx, id).writeText(Headings.toJson(list))

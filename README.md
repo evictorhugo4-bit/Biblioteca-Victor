@@ -1,6 +1,9 @@
 # Biblioteca Victor — biblioteca con lectura en voz alta (estilo Speechify)
 
-- Al agregar un libro, **escanea sus títulos internos** (capítulos y secciones; usa el índice del PDF si lo trae)
+- Al agregar un libro, **lee su índice** (los marcadores del PDF o la página «Índice»/«Contenido» impresa),
+  separa cada título y lo guarda con el autor. Índice maestro → **Título**: todos los títulos de todos los
+  libros de la A a la Z, ej. «Gracia (MacArthur)», «Gracias (Fernández)».
+- Si no encuentra el índice, **escanea los títulos internos** (capítulos y secciones)
   y los guarda. En el Índice maestro → **Tema**, cada palabra importante agrupa los títulos de todos los
   libros con el autor al lado: GRACIA → «La gracia y la ley (Zaldívar)», «Gracia y Abraham (Pérez)».
 - **Índice maestro** en estilo papel, ordenado por **Título, Autor o Tema**. Cada libro tiene autor

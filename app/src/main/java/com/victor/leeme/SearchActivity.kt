@@ -198,15 +198,23 @@ class SearchActivity : AppCompatActivity() {
         val byTitle = es.sortedWith { a, b -> collator.compare(a.title, b.title) }
         when (sortMode) {
             0 -> {
-                var letter = ""
+                // Todos los títulos del índice de cada libro, de la A a la Z, con el autor al lado:
+                // "Gracia (MacArthur)", "Gracias (Fernández)", "La gracia y la ley (Zaldívar)"
+                val refs = ArrayList<Row.Ref>()
                 for (e in byTitle) {
-                    val first = SearchIndex.fold(e.title.trim().take(1)).uppercase()
+                    if (e.headings.isEmpty()) refs.add(Row.Ref(e, e.title, -1))
+                    else e.headings.forEach { refs.add(Row.Ref(e, it.title, it.pos)) }
+                }
+                val sorted = refs.map { it to sortKey(it.title) }.sortedWith { a, b -> collator.compare(a.second, b.second) }
+                var letter = ""
+                for ((ref, key) in sorted) {
+                    val first = SearchIndex.fold(key.take(1)).uppercase()
                     val l = if (first.isNotEmpty() && first[0].isLetter()) first else "#"
                     if (l != letter) {
                         letter = l
                         out.add(Row.Label(l, 0))
                     }
-                    out.add(Row.Book(e, showAuthor = true, showTopics = true))
+                    out.add(ref)
                 }
             }
             1 -> {
@@ -287,6 +295,15 @@ class SearchActivity : AppCompatActivity() {
         }
     }
 
+    /** Para ordenar: "Capítulo 3: La gracia" se ordena por "La gracia"; "1. Gracia" por "Gracia". */
+    private fun sortKey(title: String): String =
+        title.replace(sortPrefix, "").trim().ifEmpty { title }
+
+    private val sortPrefix = Regex(
+        "^((cap[ií]tulo|cap\\.|parte|lecci[oó]n|secci[oó]n|unidad)\\s+[\\wIVXLCivxlc]+\\s*[.:\\-–—]?\\s*|[\\dIVXLC]+\\s*[.)\\-–—:]\\s*)",
+        RegexOption.IGNORE_CASE
+    )
+
     /** "Zaldívar" para "José Zaldívar"; si no hay autor, el título del libro. */
     private fun shortAuthor(e: SearchIndex.Entry): String {
         val a = e.author.trim()
@@ -310,6 +327,11 @@ class SearchActivity : AppCompatActivity() {
                 val n = es.sumOf { it.headings.size }
                 "$n títulos de ${es.size} ${if (es.size == 1) "libro" else "libros"}, ordenados por tema · " +
                     "tocá uno para abrir el libro ahí"
+            }
+            sortMode == 0 -> {
+                val n = es.sumOf { it.headings.size }
+                "$n títulos de ${es.size} ${if (es.size == 1) "libro" else "libros"} · tocá uno para abrir el libro ahí, " +
+                    "mantenelo apretado para cargar el autor"
             }
             else -> "${es.size} ${if (es.size == 1) "libro" else "libros"} · tocá uno para abrirlo, " +
                 "mantenelo apretado para cambiar autor o temas"
@@ -486,7 +508,7 @@ class SearchActivity : AppCompatActivity() {
                     h.title.text = sb
                     h.title.setTextColor(look.text)
                     h.icon.imageTintList = ColorStateList.valueOf(look.accent)
-                    h.info.text = if (row.pos >= 0) "en «${e.title}»" else "libro completo"
+                    h.info.text = if (row.pos >= 0) "en «${e.title}»" else "libro completo · no encontré su índice"
                     h.info.setTextColor(look.muted)
                     h.itemView.setOnClickListener { open(e.id, row.pos) }
                     h.itemView.setOnLongClickListener { editBook(e.id); true }
