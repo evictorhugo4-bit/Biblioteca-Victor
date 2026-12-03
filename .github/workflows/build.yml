@@ -23,7 +23,7 @@ jobs:
           set -o pipefail
           ./gradlew assembleDebug --no-daemon 2>&1 | tee build.log
 
-            - name: Mostrar errores
+      - name: Mostrar errores
         if: failure()
         run: |
           {
