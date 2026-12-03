@@ -20,7 +20,14 @@ jobs:
       - name: Compilar
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleDebug --no-daemon
+          set -o pipefail
+          ./gradlew assembleDebug --no-daemon 2>&1 | tee build.log
+
+      - name: Mostrar errores
+        if: failure()
+        run: |
+          MSG=$(grep -E "^e: |error:|What went wrong|Could not|> " build.log | head -30 | sed 's/%/%25/g' | tr '\n' '\r' | sed 's/\r/%0A/g')
+          echo "::error title=Error de compilación::$MSG"
 
       - uses: actions/upload-artifact@v4
         with:
