@@ -270,7 +270,7 @@ object Bible {
     }
 
     /** Entiende lo que escribís en la Guía de pasaje: "romanos 8:28", "jn 3", "1 co 13:4-7". */
-    fun parseQuery(q: String): Ref? = findCites(q.trim(), strict = false, limit = 1).firstOrNull()
+    fun parseQuery(q: String): Ref? = findCites(q.trim(), strict = false, limit = 1).firstOrNull()?.ref
 
     // ---------- Citas de cada libro (se guardan para no buscarlas de nuevo) ----------
 
