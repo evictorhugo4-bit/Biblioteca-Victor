@@ -23,10 +23,15 @@ jobs:
           set -o pipefail
           ./gradlew assembleDebug --no-daemon 2>&1 | tee build.log
 
-      - name: Mostrar errores
+            - name: Mostrar errores
         if: failure()
         run: |
-          MSG=$(grep -E "^e: |error:|What went wrong|Could not|> " build.log | head -30 | sed 's/%/%25/g' | tr '\n' '\r' | sed 's/\r/%0A/g')
+          {
+            grep -E "^e: " build.log | head -25
+            grep -v "^> Task" build.log | grep -E -A8 "What went wrong" | head -25
+          } > errores.txt
+          [ -s errores.txt ] || grep -v "^> Task" build.log | tail -40 > errores.txt
+          MSG=$(sed 's/%/%25/g' errores.txt | tr '\n' '\r' | sed 's/\r/%0A/g')
           echo "::error title=Error de compilación::$MSG"
 
       - uses: actions/upload-artifact@v4
