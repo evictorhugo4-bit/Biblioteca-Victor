@@ -1,4 +1,21 @@
-# Biblioteca Victor — biblioteca con lectura en voz alta (estilo Speechify)
+# Biblioteca Victor — biblioteca con lectura en voz alta (estilo Speechify) y estudio bíblico (estilo Logos)
+
+## Funciones estilo Logos (versión 3.0)
+- **Biblia Reina-Valera 1909** incluida (dominio público): menú de abajo → Biblia. Tocá un versículo para
+  resaltarlo, anotarlo, copiarlo o abrir la Guía de pasaje.
+- **Biblia a la par** del libro (pantalla dividida): botón ✝ arriba mientras leés.
+- **Citas bíblicas tocables**: en tus libros, «Romanos 8:28», «Ro 8.28», «1 Co 13:4-7»… aparecen subrayadas;
+  tocalas y se abre la Biblia a la par en ese pasaje.
+- **Resaltar y notas** con 5 colores en libros y en la Biblia. Menú de abajo → Notas: todo junto, por libro o
+  por fecha, con buscador.
+- **Guía de pasaje**: escribís un pasaje y te muestra el texto, todos los lugares de tus libros que lo citan
+  y tus notas.
+- **Estudio de palabra**: en la Biblia tocá una palabra (o el versículo → Estudio de las palabras) y ves la
+  palabra original en hebreo o griego, cómo se pronuncia, su significado (diccionario Strong, con botón para
+  traducirlo al español), cómo la traduce la RV1909 y todos los versículos donde aparece.
+- **Planes de lectura** con aviso diario: Biblia en un año, NT en 90 días, Salmos y Proverbios en un mes,
+  o uno de tus libros por partes.
+
 
 - Al agregar un libro, **lee su índice** (los marcadores del PDF o la página «Índice»/«Contenido» impresa),
   separa cada título y lo guarda con el autor. Índice maestro → **Título**: todos los títulos de todos los
@@ -22,6 +39,11 @@
   títulos centrados y número de página. También modo Blanco y Noche (menú ⋮ → Apariencia).
 - **Modo páginas**: se pasan las hojas de costado como un libro; la página se da vuelta sola cuando la
   lectura llega al final de la hoja (menú ⋮ → Modo: páginas ↔ continuo).
+- **Portadas**: al agregar un PDF se toma la primera página; o elegí una imagen (mantené apretado el libro).
+- **Editar el libro**: mantené apretado un párrafo → Corregir párrafo / Agregar al índice. Menú ⋮ → Índice de este
+  libro → Editar índice (cambiar nombre o quitar títulos).
+- **Copia de seguridad en Google Drive** (☁ arriba en la biblioteca): guarda todo en un .zip en Drive y se
+  actualiza sola. «Restaurar desde Drive» trae los libros sin borrar nada.
 - **Marcador** 🔖: botón arriba o mantené apretada una palabra. Si el libro tiene marcador, se abre ahí. Velocidad 0.75x a 3x, elección de voz, tamaño de letra.
 
 ## Cómo sacar el APK

@@ -1,0 +1,4 @@
+Reina-Valera 1909 (dominio público). Fuente: github.com/seven1m/open-bibles (spa-rv1909.usfx.xml).
+Números Strong por palabra: tomados del mismo archivo (spa-rv1909.usfx.xml).
+Diccionario hebreo y griego: James Strong (1890/1894, dominio público), versión digital de Open Scriptures
+(github.com/openscriptures/strongs), licencia CC-BY-SA.

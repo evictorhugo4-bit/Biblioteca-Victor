@@ -112,6 +112,7 @@ class SearchActivity : AppCompatActivity() {
         }
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
 
+        intent.getStringExtra("q")?.let { input.setText(it) }
         applyLook()
         status.text = "Preparando el índice…"
         loadEntries()

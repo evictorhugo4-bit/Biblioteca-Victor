@@ -7,6 +7,8 @@ import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
 import android.view.LayoutInflater
+import android.view.Menu
+import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
@@ -28,6 +30,61 @@ class MainActivity : AppCompatActivity() {
     private val docs = mutableListOf<Doc>()
     private val adapter = DocAdapter()
 
+    /** Libro al que se le está eligiendo portada. */
+    private var coverFor: String? = null
+
+    private val pickCover =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+            val id = coverFor ?: return@registerForActivityResult
+            coverFor = null
+            if (uri == null) return@registerForActivityResult
+            Thread {
+                val bmp = Covers.fromImage(this, uri)
+                runOnUiThread {
+                    if (bmp == null) {
+                        toast("No pude abrir esa imagen")
+                    } else {
+                        Covers.save(this, id, bmp)
+                        refresh()
+                        Backup.auto(this, force = true)
+                    }
+                }
+            }.start()
+        }
+
+    /** Elegir dónde guardar la copia (por ejemplo, una carpeta de Google Drive). */
+    private val createBackup =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri: Uri? ->
+            if (uri == null) return@registerForActivityResult
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            } catch (e: Exception) {
+                // Algunos lugares no dejan recordar el permiso: la copia se hace igual, pero no se actualiza sola
+            }
+            Backup.setTarget(this, uri)
+            backupNow(uri)
+        }
+
+    private val restoreBackup =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+            if (uri == null) return@registerForActivityResult
+            val dlg = MaterialAlertDialogBuilder(this).setMessage("Restaurando…").setCancelable(false).show()
+            Thread {
+                val result = try { Result.success(Backup.restore(this, uri)) } catch (e: Throwable) { Result.failure(e) }
+                runOnUiThread {
+                    if (isDestroyed) return@runOnUiThread
+                    dlg.dismiss()
+                    refresh()
+                    result.onSuccess {
+                        toast(if (it == 0) "Tu biblioteca ya estaba al día con esa copia." else "Listo: se recuperaron $it libros.")
+                    }
+                    result.onFailure { toast("No pude restaurar: ${it.message}") }
+                }
+            }.start()
+        }
+
     private val openFile =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
             if (uri != null) importUri(uri)
@@ -41,6 +98,8 @@ class MainActivity : AppCompatActivity() {
         list.layoutManager = LinearLayoutManager(this)
         list.adapter = adapter
         findViewById<ExtendedFloatingActionButton>(R.id.fab).setOnClickListener { showAddMenu() }
+        setupBottomNav()
+        Plans.schedule(this)
         findViewById<View>(R.id.searchCard).setOnClickListener {
             startActivity(Intent(this, SearchActivity::class.java))
         }
@@ -166,7 +225,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun importUri(uri: Uri) = runImport { TextExtractor.fromUri(this, uri) }
+    private fun importUri(uri: Uri) = runImport {
+        TextExtractor.fromUri(this, uri).also { imp ->
+            val type = contentResolver.getType(uri) ?: ""
+            // Portada: la primera página del PDF
+            if (!type.startsWith("text/")) {
+                imp.cover = Covers.renderPdf(this, uri)
+            }
+        }
+    }
 
     private fun importUrl(url: String) = runImport { TextExtractor.fromUrl(url) }
 
@@ -187,13 +254,19 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 dlg.dismiss()
-                result.onSuccess { (imp, heads) -> saveAndOpen(imp.title, imp.text, imp.author, heads) }
+                result.onSuccess { (imp, heads) -> saveAndOpen(imp.title, imp.text, imp.author, heads, imp.cover) }
                 result.onFailure { toast("No pude cargarlo: ${it.message ?: it.javaClass.simpleName}") }
             }
         }.start()
     }
 
-    private fun saveAndOpen(title: String, text: String, author: String = "", headings: List<Heading>? = null) {
+    private fun saveAndOpen(
+        title: String,
+        text: String,
+        author: String = "",
+        headings: List<Heading>? = null,
+        cover: android.graphics.Bitmap? = null
+    ) {
         if (text.isBlank()) {
             toast("No encontré texto para leer")
             return
@@ -202,6 +275,8 @@ class MainActivity : AppCompatActivity() {
         val doc = Storage.add(this, cleanTitle, text, author)
         val heads = headings ?: Headings.extract(text, emptyList(), cleanTitle)
         Storage.saveHeadings(this, doc.id, heads)
+        if (cover != null) Covers.save(this, doc.id, cover)
+        Backup.auto(this, force = true)
         if (heads.isNotEmpty()) {
             toast("Encontré ${heads.size} ${if (heads.size == 1) "título" else "títulos"} dentro del libro. Ya están en el Índice maestro.")
         }
@@ -221,14 +296,125 @@ class MainActivity : AppCompatActivity() {
         MaterialAlertDialogBuilder(this)
             .setTitle(doc.title)
             .setItems(
-                arrayOf("✏️ Datos del libro (título, autor, temas)", "🔍 Volver a escanear sus títulos", "🗑 Borrar")
+                arrayOf(
+                    "✏️ Datos del libro (título, autor, temas)",
+                    "🖼 Elegir portada",
+                    "🚫 Quitar portada",
+                    "🔍 Volver a escanear sus títulos",
+                    "🗑 Borrar"
+                )
             ) { _, which ->
                 when (which) {
-                    0 -> BookInfoDialog.show(this, doc.id) { refresh() }
-                    1 -> rescan(doc)
-                    2 -> confirmDelete(doc)
+                    0 -> BookInfoDialog.show(this, doc.id) {
+                        refresh()
+                        Backup.auto(this, force = true)
+                    }
+                    1 -> {
+                        coverFor = doc.id
+                        pickCover.launch(arrayOf("image/*"))
+                    }
+                    2 -> {
+                        Covers.remove(this, doc.id)
+                        refresh()
+                    }
+                    3 -> rescan(doc)
+                    4 -> confirmDelete(doc)
                 }
             }
+            .show()
+    }
+
+    // ---------- Menú de abajo (como en Logos) ----------
+
+    private fun setupBottomNav() {
+        val nav = findViewById<com.google.android.material.bottomnavigation.BottomNavigationView>(R.id.bottomNav)
+        nav.selectedItemId = R.id.nav_library
+        nav.setOnItemSelectedListener { item ->
+            val target = when (item.itemId) {
+                R.id.nav_bible -> BibleActivity::class.java
+                R.id.nav_guide -> PassageGuideActivity::class.java
+                R.id.nav_notes -> NotesActivity::class.java
+                R.id.nav_plans -> PlansActivity::class.java
+                else -> null
+            }
+            if (target != null) startActivity(Intent(this, target))
+            target == null
+        }
+    }
+
+    // ---------- Copia de seguridad en Google Drive ----------
+
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        menuInflater.inflate(R.menu.main, menu)
+        return true
+    }
+
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        return when (item.itemId) {
+            R.id.backup -> {
+                showBackup(); true
+            }
+            else -> super.onOptionsItemSelected(item)
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        Backup.auto(this)
+    }
+
+    private fun showBackup() {
+        val target = Backup.target(this)
+        val last = Backup.lastBackup(this)
+        val err = Backup.lastError(this)
+        val msg = StringBuilder()
+        if (target == null) {
+            msg.append("Guardá toda tu biblioteca (libros, portadas, índices, autores, marcadores y dónde quedaste) en Google Drive.\n\n")
+            msg.append("Tocá «Guardar en Drive». En la pantalla que se abre, elegí Drive en el menú ☰ de la izquierda, ")
+            msg.append("elegí una carpeta y tocá Guardar.\n\nDespués la copia se actualiza sola.")
+        } else {
+            msg.append("✅ Copia automática activada en Drive.\n\n")
+            msg.append(
+                if (last > 0) "Última copia: " + java.text.DateFormat.getDateTimeInstance(
+                    java.text.DateFormat.SHORT, java.text.DateFormat.SHORT
+                ).format(java.util.Date(last)) else "Todavía no se hizo ninguna copia."
+            )
+            if (err != null) msg.append("\n\n⚠️ La última copia falló: $err\nTocá «Elegir otro lugar» para volver a elegir el archivo.")
+        }
+        val b = MaterialAlertDialogBuilder(this)
+            .setTitle("Copia de seguridad")
+            .setMessage(msg.toString())
+            .setNeutralButton("Restaurar desde Drive") { _, _ -> confirmRestore() }
+        if (target == null) {
+            b.setPositiveButton("Guardar en Drive") { _, _ -> createBackup.launch("BibliotecaVictor-copia.zip") }
+        } else {
+            b.setPositiveButton("Guardar ahora") { _, _ -> backupNow(target) }
+            b.setNegativeButton("Elegir otro lugar") { _, _ -> createBackup.launch("BibliotecaVictor-copia.zip") }
+        }
+        b.show()
+    }
+
+    private fun backupNow(uri: Uri) {
+        val dlg = MaterialAlertDialogBuilder(this).setMessage("Guardando la copia…").setCancelable(false).show()
+        Thread {
+            val result = try { Result.success(Backup.write(this, uri)) } catch (e: Throwable) { Result.failure(e) }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                dlg.dismiss()
+                result.onSuccess { toast("Copia guardada: $it libros. Se va a actualizar sola.") }
+                result.onFailure { toast("No pude guardar la copia: ${it.message}") }
+            }
+        }.start()
+    }
+
+    private fun confirmRestore() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Restaurar desde Drive")
+            .setMessage("Elegí el archivo «BibliotecaVictor-copia.zip» en Drive. No se borra nada: se agregan los libros que faltan y se actualizan los que en la copia estén más nuevos.")
+            .setPositiveButton("Elegir archivo") { _, _ ->
+                restoreBackup.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+            }
+            .setNegativeButton("Cancelar", null)
             .show()
     }
 
@@ -251,7 +437,9 @@ class MainActivity : AppCompatActivity() {
             .setMessage(doc.title)
             .setPositiveButton("Borrar") { _, _ ->
                 Storage.delete(this, doc.id)
+                Covers.forget(doc.id)
                 refresh()
+                Backup.auto(this, force = true)
             }
             .setNegativeButton("Cancelar", null)
             .show()
@@ -270,6 +458,8 @@ class MainActivity : AppCompatActivity() {
         val title: TextView = v.findViewById(R.id.title)
         val subtitle: TextView = v.findViewById(R.id.subtitle)
         val progress: LinearProgressIndicator = v.findViewById(R.id.progress)
+        val cover: android.widget.ImageView = v.findViewById(R.id.cover)
+        val initials: TextView = v.findViewById(R.id.initials)
     }
 
     inner class DocAdapter : RecyclerView.Adapter<DocHolder>() {
@@ -281,6 +471,18 @@ class MainActivity : AppCompatActivity() {
         override fun onBindViewHolder(h: DocHolder, position: Int) {
             val d = docs[position]
             h.title.text = d.title
+            val bmp = Covers.load(this@MainActivity, d.id)
+            if (bmp != null) {
+                h.cover.setImageBitmap(bmp)
+                h.initials.visibility = View.GONE
+            } else {
+                // Sin portada: tapa de color con las iniciales del título
+                h.cover.setImageDrawable(null)
+                h.cover.setBackgroundColor(COVER_COLORS[Math.floorMod(d.id.hashCode(), COVER_COLORS.size)])
+                h.initials.visibility = View.VISIBLE
+                h.initials.text = d.title.split(' ').filter { it.firstOrNull()?.isLetter() == true }
+                    .take(2).joinToString("") { it.first().uppercase() }
+            }
             val len = d.length.coerceAtLeast(1)
             val pct = (d.position.toLong() * 100 / len).toInt().coerceIn(0, 100)
             val minsLeft = ((d.length - d.position).coerceAtLeast(0) / CHARS_PER_MIN).coerceAtLeast(1)
@@ -307,5 +509,9 @@ class MainActivity : AppCompatActivity() {
     companion object {
         val URL_RE = Regex("https?://\\S+")
         const val CHARS_PER_MIN = 850
+        private val COVER_COLORS = intArrayOf(
+            0xFF8B5A2B.toInt(), 0xFF5D4037.toInt(), 0xFF2E5E4E.toInt(), 0xFF3E4A6B.toInt(),
+            0xFF7A2E2E.toInt(), 0xFF5B4A7A.toInt(), 0xFF6B6A2E.toInt()
+        )
     }
 }

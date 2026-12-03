@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@+id/bible" android:title="📖 Biblia a la par" />
+    <item android:id="@+id/notes" android:title="🖍 Mis notas y resaltados" />
     <item android:id="@+id/toc" android:title="📑 Índice de este libro (capítulos)" />
     <item android:id="@+id/info" android:title="Datos del libro (autor, temas)" />
     <item android:id="@+id/mode" android:title="Modo: páginas ↔ continuo" />

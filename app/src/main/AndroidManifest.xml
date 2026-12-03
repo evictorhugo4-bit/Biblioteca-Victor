@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Aviso diario del plan de lectura (se vuelve a programar al reiniciar) -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Necesario en Android 11+ para encontrar el motor de voz -->
     <queries>
@@ -55,6 +57,20 @@
             android:exported="false"
             android:parentActivityName=".MainActivity"
             android:windowSoftInputMode="adjustResize" />
+
+        <activity android:name=".BibleActivity" android:exported="false" />
+        <activity android:name=".NotesActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".PassageGuideActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".PlansActivity" android:exported="false" />
+        <activity android:name=".WordStudyActivity" android:exported="false" />
+
+        <receiver
+            android:name=".PlanReminderReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
 
         <service
             android:name=".ReaderService"

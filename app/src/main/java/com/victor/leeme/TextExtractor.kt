@@ -16,7 +16,10 @@ class Imported(
     val author: String = "",
     /** Títulos del índice interno del PDF (marcadores), si los tiene. */
     val outline: List<String> = emptyList()
-)
+) {
+    /** Portada (primera página del PDF), si se pudo dibujar. */
+    var cover: android.graphics.Bitmap? = null
+}
 
 /** Saca el texto de archivos (PDF / TXT) y de páginas web. */
 object TextExtractor {

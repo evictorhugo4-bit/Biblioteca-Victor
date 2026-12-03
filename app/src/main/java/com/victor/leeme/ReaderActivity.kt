@@ -69,6 +69,12 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
     private var seeking = false
     private var bound = false
     private var bookmark = -1
+
+    // Resaltados y notas del libro, y citas bíblicas encontradas en el texto
+    private var docNotes: List<Note> = emptyList()
+    private var docCites: List<Cite> = emptyList()
+    private var biblePanel: BiblePanel? = null
+    private lateinit var biblePane: com.google.android.material.card.MaterialCardView
     private var openedFresh = false
 
     private lateinit var recycler: RecyclerView
@@ -144,6 +150,12 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
         bookTitle.text = doc.title
         backBtn = findViewById(R.id.back)
         backBtn.setOnClickListener { finish() }
+        biblePane = findViewById(R.id.biblePane)
+        findViewById<ImageButton>(R.id.btnBible).apply {
+            setOnClickListener { toggleBible(null) }
+            imageTintList = ColorStateList.valueOf(look.muted)
+        }
+        loadNotesAndCites()
         bookmarkBtn = findViewById(R.id.btnBookmark)
         bookmarkBtn.setOnClickListener { onBookmarkButton() }
         moreBtn = findViewById(R.id.btnMore)
@@ -294,6 +306,11 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
         service?.let { attachToService(it, firstTime = false) }
     }
 
+    override fun onStop() {
+        super.onStop()
+        Backup.auto(this)
+    }
+
     override fun onDestroy() {
         service?.let { if (it.listener === this) it.listener = null }
         if (bound) {
@@ -345,6 +362,13 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
 
     private fun onTapped(paraIdx: Int, offset: Int) {
         val s = service ?: return
+        val t = st ?: return
+        // ¿Tocaste una cita bíblica? → se abre la Biblia a la par en ese pasaje
+        val abs = t.paragraphs[paraIdx][0] + offset
+        citeAt(abs)?.let {
+            toggleBible(it.ref)
+            return
+        }
         s.jumpTo(wordStartAt(paraIdx, offset))
         if (!s.playing) s.play()
     }
@@ -352,16 +376,165 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
     private fun onLongPressed(paraIdx: Int, offset: Int) {
         val abs = wordStartAt(paraIdx, offset)
         MaterialAlertDialogBuilder(this)
-            .setItems(arrayOf("🔖 Poner el marcador en esta palabra", "▶ Leer desde acá")) { _, which ->
+            .setItems(
+                arrayOf(
+                    if (noteAt(abs) == null) "🖍 Resaltar o anotar esta oración" else "🖍 Ver o cambiar tu resaltado",
+                    "🔖 Poner el marcador en esta palabra",
+                    "▶ Leer desde acá",
+                    "✏️ Corregir este párrafo",
+                    "📑 Agregar este renglón al índice del libro"
+                )
+            ) { _, w ->
+                val which = w - 1
                 when (which) {
+                    -1 -> highlightAt(abs)
                     0 -> setBookmarkAt(abs)
                     1 -> {
                         service?.jumpTo(abs)
                         if (service?.playing == false) service?.play()
                     }
+                    2 -> editParagraph(paraIdx)
+                    3 -> addAsHeading(paraIdx)
                 }
             }
             .show()
+    }
+
+    // ---------- Resaltados, notas y citas ----------
+
+    class NoteSpan(c: Int) : BackgroundColorSpan(c)
+    class NoteLine : android.text.style.UnderlineSpan()
+    class CiteSpan(c: Int) : ForegroundColorSpan(c)
+    class CiteLine : android.text.style.UnderlineSpan()
+
+    private fun loadNotesAndCites() {
+        val id = docId
+        Thread {
+            val n = Notes.forDoc(this, id)
+            val c = try { Bible.citesFor(this, id) } catch (e: Throwable) { emptyList() }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                docNotes = n
+                docCites = c.sortedBy { it.start }
+                repaintVisible()
+            }
+        }.start()
+    }
+
+    private fun repaintVisible() {
+        if (pageMode) {
+            refreshVisiblePages()
+        } else {
+            for (i in 0 until recycler.childCount) {
+                (recycler.getChildViewHolder(recycler.getChildAt(i)) as? ParaHolder)?.let { applySpans(it) }
+            }
+        }
+    }
+
+    private fun noteAt(abs: Int): Note? = docNotes.firstOrNull { abs >= it.start && abs < it.end }
+
+    private fun citeAt(abs: Int): Cite? {
+        var lo = 0
+        var hi = docCites.size - 1
+        while (lo <= hi) {
+            val m = (lo + hi) ushr 1
+            val c = docCites[m]
+            when {
+                abs < c.start -> hi = m - 1
+                abs >= c.end -> lo = m + 1
+                else -> return c
+            }
+        }
+        return null
+    }
+
+    /** Resaltar (y anotar) la oración donde está esa palabra. */
+    private fun highlightAt(abs: Int) {
+        val t = st ?: return
+        val existing = noteAt(abs)
+        val s = t.sentences[t.sentenceAt(abs)]
+        val start = existing?.start ?: s[0]
+        val end = existing?.end ?: s[1]
+        NoteDialog.show(this, existing, docId, start, end, t.text.substring(start, end.coerceAtMost(t.text.length))) {
+            docNotes = Notes.forDoc(this, docId)
+            repaintVisible()
+        }
+    }
+
+    /** Muestra u oculta la Biblia a la par. Con un pasaje, la abre ahí. */
+    private fun toggleBible(ref: Ref?) {
+        if (biblePane.visibility == View.VISIBLE && ref == null) {
+            biblePane.visibility = View.GONE
+            return
+        }
+        val panel = biblePanel ?: BiblePanel(this, look) { biblePane.visibility = View.GONE }.also {
+            biblePanel = it
+            biblePane.addView(it)
+        }
+        biblePane.setCardBackgroundColor(look.page)
+        biblePane.visibility = View.VISIBLE
+        if (ref != null) panel.open(ref)
+    }
+
+    // ---------- Editar el libro ----------
+
+    /** Corregir el texto de un párrafo (errores del PDF, palabras cortadas, etc.). */
+    private fun editParagraph(paraIdx: Int) {
+        val t = st ?: return
+        val p = t.paragraphs[paraIdx]
+        val original = t.text.substring(p[0], p[1])
+        val edit = android.widget.EditText(this).apply {
+            setText(original)
+            minLines = 4
+            maxLines = 14
+            gravity = Gravity.TOP or Gravity.START
+            typeface = Paginator.typeface(false)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        val box = android.widget.FrameLayout(this).apply {
+            setPadding(pad, pad / 2, pad, 0)
+            addView(edit)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Corregir párrafo")
+            .setView(box)
+            .setPositiveButton("Guardar") { _, _ ->
+                val fixed = edit.text.toString().trim().replace(Regex("\\n{2,}"), "\n")
+                if (fixed.isEmpty() || fixed == original) return@setPositiveButton
+                Storage.replaceRange(this, docId, p[0], p[1], fixed)
+                SearchIndex.invalidate(docId)
+                bookmark = Storage.get(this, docId)?.bookmark ?: -1
+                service?.reload(p[0])
+                loadNotesAndCites()
+                service?.let { attachToService(it, firstTime = false) }
+                Backup.auto(this, force = true)
+                Toast.makeText(this, "Párrafo corregido", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    /** Agrega el renglón (o el comienzo del párrafo) como título del índice del libro. */
+    private fun addAsHeading(paraIdx: Int) {
+        val t = st ?: return
+        val p = t.paragraphs[paraIdx]
+        var title = t.text.substring(p[0], p[1]).trim().replace(Regex("\\s+"), " ")
+        if (title.length > 100) title = title.take(100).substringBeforeLast(' ') + "…"
+        Thread {
+            val list = Storage.headingsOrScan(this, docId).toMutableList()
+            list.removeAll { it.pos == p[0] }
+            list.add(Heading(title, p[0]))
+            list.sortBy { it.pos }
+            Storage.saveHeadings(this, docId, list)
+            SearchIndex.invalidate(docId)
+            Backup.auto(this, force = true)
+            runOnUiThread {
+                Toast.makeText(this, "Agregado al índice: «$title»", Toast.LENGTH_SHORT).show()
+            }
+        }.start()
     }
 
     /**
@@ -605,6 +778,32 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
             val y = (min(b, a1) - a0).coerceIn(0, n)
             if (x < y) sp.setSpan(span, x, y, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
+        // Resaltados y notas
+        for (old in sp.getSpans(0, n, NoteSpan::class.java)) sp.removeSpan(old)
+        for (old in sp.getSpans(0, n, NoteLine::class.java)) sp.removeSpan(old)
+        for (note in docNotes) {
+            if (note.end <= a0 || note.start >= a1) continue
+            if (note.color != NoteColors.NONE) put(NoteSpan(NoteColors.PAINT[note.color]), note.start, note.end)
+            if (note.text.isNotBlank()) put(NoteLine(), note.start, note.end)
+        }
+        // Citas bíblicas (se pueden tocar)
+        for (old in sp.getSpans(0, n, CiteSpan::class.java)) sp.removeSpan(old)
+        for (old in sp.getSpans(0, n, CiteLine::class.java)) sp.removeSpan(old)
+        if (docCites.isNotEmpty()) {
+            var lo = 0
+            var hi = docCites.size
+            while (lo < hi) {
+                val m = (lo + hi) ushr 1
+                if (docCites[m].end <= a0) lo = m + 1 else hi = m
+            }
+            var i = lo
+            while (i < docCites.size && docCites[i].start < a1) {
+                val c = docCites[i]
+                put(CiteSpan(look.accent), c.start, c.end)
+                put(CiteLine(), c.start, c.end)
+                i++
+            }
+        }
         if (bookmark in a0 until a1) {
             var e = bookmark
             while (e < t.text.length && !t.text[e].isWhitespace()) e++
@@ -663,6 +862,8 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
         prevBtn.imageTintList = ColorStateList.valueOf(look.text)
         nextBtn.imageTintList = ColorStateList.valueOf(look.text)
         updateBookmarkButton()
+        biblePanel?.applyLook(look)
+        if (::biblePane.isInitialized) biblePane.setCardBackgroundColor(look.page)
         progressText.setTextColor(look.muted)
         speedBtn.setTextColor(look.accent)
         seek.progressTintList = ColorStateList.valueOf(look.accent)
@@ -730,10 +931,55 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
                         service?.jumpTo(heads[which].pos)
                         scrollToCurrent()
                     }
+                    .setNeutralButton("✏️ Editar índice") { _, _ -> editContents(heads) }
                     .setNegativeButton("Cerrar", null)
                     .show()
             }
         }.start()
+    }
+
+    /** Editar el índice del libro: cambiar el nombre de un título o quitarlo. */
+    private fun editContents(heads: List<Heading>) {
+        val labels = heads.map { it.title }.toTypedArray()
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Tocá un título para cambiarlo o quitarlo")
+            .setItems(labels) { _, which -> editHeading(heads, which) }
+            .setNegativeButton("Listo", null)
+            .show()
+    }
+
+    private fun editHeading(heads: List<Heading>, index: Int) {
+        val h = heads[index]
+        val edit = android.widget.EditText(this).apply {
+            setText(h.title)
+            setSelection(h.title.length)
+        }
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        val box = android.widget.FrameLayout(this).apply {
+            setPadding(pad, pad / 2, pad, 0)
+            addView(edit)
+        }
+        fun save(newList: List<Heading>, msg: String) {
+            Storage.saveHeadings(this, docId, newList)
+            SearchIndex.invalidate(docId)
+            Backup.auto(this, force = true)
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            editContents(newList)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Título del índice")
+            .setView(box)
+            .setPositiveButton("Guardar") { _, _ ->
+                val newTitle = edit.text.toString().trim()
+                if (newTitle.isNotEmpty()) {
+                    save(heads.mapIndexed { i, x -> if (i == index) Heading(newTitle, x.pos) else x }, "Título cambiado")
+                }
+            }
+            .setNeutralButton("🗑 Quitar del índice") { _, _ ->
+                save(heads.filterIndexed { i, _ -> i != index }, "Título quitado del índice")
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
     }
 
     // ---------- Modo páginas ----------
@@ -809,6 +1055,8 @@ class ReaderActivity : AppCompatActivity(), ReaderService.Listener {
             R.id.bookmark -> onBookmarkButton()
             R.id.look -> chooseLook()
             R.id.toc -> showContents()
+            R.id.bible -> toggleBible(null)
+            R.id.notes -> startActivity(Intent(this, NotesActivity::class.java))
             R.id.info -> BookInfoDialog.show(this, docId) {
                 Storage.get(this, docId)?.let { bookTitle.text = it.title }
             }

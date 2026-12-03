@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@+id/nav_library" android:icon="@drawable/ic_book" android:title="Biblioteca" />
+    <item android:id="@+id/nav_bible" android:icon="@drawable/ic_bible" android:title="Biblia" />
+    <item android:id="@+id/nav_guide" android:icon="@drawable/ic_guide" android:title="Guía" />
+    <item android:id="@+id/nav_notes" android:icon="@drawable/ic_note" android:title="Notas" />
+    <item android:id="@+id/nav_plans" android:icon="@drawable/ic_plan" android:title="Planes" />
+</menu>

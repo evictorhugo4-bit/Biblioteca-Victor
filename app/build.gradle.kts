@@ -11,8 +11,8 @@ android {
         applicationId = "com.victor.leeme"
         minSdk = 26
         targetSdk = 34
-        versionCode = 10
-        versionName = "1.9"
+        versionCode = 13
+        versionName = "3.1"
     }
 
     buildTypes {
@@ -41,6 +41,8 @@ dependencies {
     implementation("androidx.core:core:1.13.1")
     // Controles en la notificación / pantalla de bloqueo / auriculares
     implementation("androidx.media:media:1.7.0")
+    // Traducción de las definiciones al español, en el celular (sin cuenta ni costo)
+    implementation("com.google.mlkit:translate:17.0.3")
     // Lectura de PDF
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     // Lectura de páginas web

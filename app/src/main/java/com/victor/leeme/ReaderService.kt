@@ -200,6 +200,23 @@ class ReaderService : Service(), TextToSpeech.OnInitListener {
         return true
     }
 
+    /** Vuelve a leer el libro del disco (después de editar su texto), quedando en [keepAt]. */
+    fun reload(keepAt: Int) {
+        val id = docId ?: return
+        if (playing) pause()
+        val doc = Storage.get(this, id) ?: return
+        val st = TextStructure(Storage.text(this, id))
+        if (st.sentences.isEmpty()) return
+        structure = st
+        docTitle = doc.title
+        position = keepAt.coerceIn(0, max(0, st.text.length - 1))
+        curSentence = st.sentenceAt(position)
+        wordStart = -1
+        wordEnd = -1
+        persist()
+        notifyChanged()
+    }
+
     // ---------- Voz ----------
 
     override fun onInit(status: Int) {
